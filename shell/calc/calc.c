@@ -172,6 +172,9 @@ int main() {
         int index = 0;
         again:
         u8 key = read_key(true, false);
+        read_key(false, false);
+        if (key == 0x1b)
+            return 0;
         if (key != 0 && key != '\n' && key != '\b') {
             buffer[index] = key;
             index = (index + 1) % 256;
@@ -185,11 +188,7 @@ int main() {
                 buffer[index+1] = '\0';
             }
         }
-        u8 scancode = read_key(false, false);
-        if (key != '\n' && scancode != 0x01) goto again;
-    
-        if (scancode == 0x01)
-            return 0;
+        if (key != '\n') goto again;
 
         printf("\n");
 

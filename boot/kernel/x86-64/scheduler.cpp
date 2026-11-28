@@ -46,10 +46,6 @@ extern "C" void print_proccess_mem(void) {
     }
 }
 
-extern u64 rflags;
-extern u64 rip;
-u64 former_user_rsp = 0;
-
 Proccess *increase_proccesses() {
     if (pid == nullptr || active_proccesses == 0) {
         pid = new Proccess[1];
@@ -136,8 +132,12 @@ void construct_mapping(Proccess *proc, u64 size, u64 physical_address) {
 
 }
 
-extern "C" void SaveProccessRegs(void) {
+extern "C" void SaveProccessRegs(u64 rip, u64 rflags) {
     Proccess *proc = &pid[current_proccess];
+    // syscall_entry pushes 15 registers on the user stack before switching stacks.
+    proc->resume_rsp = current_user_rsp + 15 * sizeof(u64);
+    proc->resume_rip = rip;
+    proc->resume_rflags = rflags;
     proc->rax = save_rax;
     proc->rbx = save_rbx;
     proc->rcx = save_rcx;
@@ -208,7 +208,7 @@ void StartProccess(u64 file_handle, BootFileSystem *fat32, u64 arg) {
     size = (size + 0x41000);
 
     // _start calls main, so its initial stack must be 16-byte aligned.
-    new_pid->rsp = (user_base + size - argument_size) & ~0xFULL;
+    u64 user_rsp = (user_base + size - argument_size) & ~0xFULL;
     new_pid->file_count = 0;
     new_pid->files = nullptr;
 
@@ -228,10 +228,10 @@ void StartProccess(u64 file_handle, BootFileSystem *fat32, u64 arg) {
     new_pid->cursor_coulmn = 0;
     new_pid->cursor_row = 0;
     // The child replaces the caller's mappings. Put its argument above its initial stack.
-    u64 child_argument = argument_size ? new_pid->rsp : 0;
+    u64 child_argument = argument_size ? user_rsp : 0;
     if (argument_size)
         memcpy((void *)child_argument, argument, argument_size);
-    enter_userspace(new_pid->rsp, child_argument);
+    enter_userspace(user_rsp, child_argument);
     
 }
 
@@ -256,7 +256,8 @@ extern "C" void resume_proccess(int index) {
     }
 
     flush_pages(0x40000000, pid[index].allocated_bytes >> 12);
-    resume_userspace();
+    resume_userspace(pid[index].resume_rsp, pid[index].resume_rip,
+                     pid[index].resume_rflags);
 }
 
 

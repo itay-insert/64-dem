@@ -18,9 +18,10 @@ int main() {
             set_begin();
         }
 
-        u8 scancode = read_key(false, false);
-
-        if (scancode == 0x01)
+        // Consume Escape from the same queue as the shell.
+        u8 key = read_key(true, false);
+        read_key(false, false);
+        if (key == 0x1b)
             return 0;
 
     }

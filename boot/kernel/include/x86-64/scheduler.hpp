@@ -24,7 +24,9 @@ typedef struct {
     void *buffer;
     u64 allocated_bytes;
     u64 file_handle;
-    u64 rsp;
+    u64 resume_rsp;
+    u64 resume_rip;
+    u64 resume_rflags;
     file_id *files;
     int file_count;
     bool halt;

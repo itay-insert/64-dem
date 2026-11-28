@@ -1,6 +1,10 @@
 #ifndef SYS_H
 #define SYS_H
 #include "uint_definitions.h"
+#include "c_compat.h"
+
+KERNEL_EXTERN_C_BEGIN
+
 #include <stdbool.h>
 #include "fs_flags.h"
 
@@ -50,5 +54,8 @@ void get_memcons(void *buffer);
 u64 get_memcons_size(void);
 void draw_cursor(int color);
 void clear_row(int row);
+
+
+KERNEL_EXTERN_C_END
 
 #endif

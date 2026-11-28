@@ -346,15 +346,10 @@ extern "C" int fs_close(int fd) {
     return 0;
 }
 
-extern u64 former_user_rsp;
-extern u64 current_user_rsp;
-
 extern "C" void fs_start(int fd, u64 arg) {
     file_id *id = get_file_id(fd);
     if (!id)
         return;
-
-    former_user_rsp = current_user_rsp;
 
     StartProccess(id->file_handle, fat32_fs, arg);
 }

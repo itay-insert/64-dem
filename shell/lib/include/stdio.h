@@ -2,6 +2,12 @@
 #define SHELL_STDIO_H
 
 #include "uint_definitions.h"
+#include "c_compat.h"
+
+
+KERNEL_EXTERN_C_BEGIN
+
+
 #include "sys.h"
 
 /* VGA formats: %d, %u, %ld, %lu, %b, %w, %ux, %lx, %s, %c, and %%. */
@@ -30,7 +36,7 @@ static inline void *memcpy(const void *dest, const void *src, unsigned long size
     for (unsigned long i = 0; i < size; i++) 
         destination[i] = source[i];
 
-    return dest;
+    return (void *)dest;
 }
 
 
@@ -69,7 +75,7 @@ static inline void *memset(const void *ptr, int value, unsigned long size) {
     for (unsigned long i = 0; i < size; i++) 
         buff[i] = val;
 
-    return ptr;
+    return (void *)ptr;
 }
 
 
@@ -124,7 +130,7 @@ static inline int mch_inchar(unsigned char *buff, int maxlen, long wtime, int tb
 
 
 static inline void mch_write(unsigned char *s, int len) {
-    stdout_write(s, len);
+    stdout_write((char *)s, len);
 }
 
 
@@ -156,5 +162,7 @@ static inline void MoveCursor(int amt, int color) {
     draw_cursor(color);
 }
 
+
+KERNEL_EXTERN_C_END
 
 #endif

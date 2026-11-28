@@ -29,7 +29,6 @@ extern fs_seek
 extern fs_close
 extern stat
 extern fs_start
-extern former_user_rsp
 extern print_proccess_mem
 extern print_drives
 extern beep
@@ -56,10 +55,6 @@ get_syscall:
 lea rax, [rel syscall_entry]
 ret
 
-rflags dq 0
-rip dq 0
-
-
 enter_userspace:
 mov ax, 0x1B ; set user data segment
 mov ds, ax
@@ -72,53 +67,30 @@ push qword 0x23 ;  CS
 push qword 0x40000028 ; rip
 iretq
 
-save_rsp dq 0
-
 resume_userspace:
 mov ax, 0x1B
 mov ds, ax
 mov es, ax
 
-mov qword [rel save_rsp], rsp
-mov rsp, qword [rel former_user_rsp]
-
-pop r15
-pop r14
-pop r13
-pop r12
-pop r11
-pop r10
-pop r9
-pop r8
-pop rbp
-pop rdi
-pop rsi
-pop rdx
-pop rcx
-pop rbx
-pop rax
-
-mov qword [rel former_user_rsp], rsp
-mov rsp, qword [rel save_rsp]
-
-call restore_registers
-
 push qword 0x1B
-push qword [rel former_user_rsp]
-push qword [rel rflags]
+push rdi ; user RSP after the saved registers
+push rdx ; user RFLAGS
 push qword 0x23
-push qword [rel rip]
+push rsi ; user RIP
+call restore_registers
 iretq
 
 
 _start_syscall:
-mov rax, qword [rsp]
-mov qword [rel rflags], rax
-
-mov rax, qword [rsp + 8]
-mov qword [rel rip], rax
 call save_registers
+; Preserve fs_start arguments across the call that saves the parent state.
+push rdi
+push rsi
+mov rdi, [rsp + 24] ; return RIP
+mov rsi, [rsp + 16] ; return RFLAGS
 call SaveProccessRegs
+pop rsi
+pop rdi
 call fs_start
 jmp exit
 
@@ -476,7 +448,6 @@ exit:
 pop r11
 pop rcx
 
-mov [rel kernel_stack], rsp
 mov rsp, [rel current_user_rsp]
 
 pop r15
