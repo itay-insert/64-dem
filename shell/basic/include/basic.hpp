@@ -24,6 +24,15 @@ class BasicTerminal {
 
 
 #define INT 0
+#define U8 1
+#define U16 2
+#define U32 3
+#define U64 4
+#define I8 5
+#define I16 6
+#define I32 7
+#define I64 8
+
 
 typedef struct {
     char *name;
