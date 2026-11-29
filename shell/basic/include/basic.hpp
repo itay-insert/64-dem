@@ -23,13 +23,33 @@ class BasicTerminal {
 };
 
 
+#define INT 0
+
+typedef struct {
+    char *name;
+    u8 type;
+    u8 *buff;
+    u8 size;
+} variable_object;
+
 
 
 class BasicInterperter {
-    public:
+    private:
         u64 cmd_count;
+        variable_object *variables;
+        u32 variable_count;
 
 
+        void allocate_variable(u8 type, char *name);
+        u32 find_varindex_byname(char *name);
         
+        void ParseCommand(char *cmd);
+        
+    
+    public:
+       
+
+
         BasicInterperter();
 };
