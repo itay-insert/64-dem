@@ -7,3 +7,5 @@ report.txt
 cmd.asm
 vim_checklist
 write.asm
+/shell/gcc/
+/shell/binutils-gdb/

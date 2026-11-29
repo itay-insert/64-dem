@@ -6,22 +6,28 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TARGET=""
 ASSUME_YES=false
 ALLOW_NON_REMOVABLE=false
+OMIT_TOOLCHAIN=false
 
 usage() {
     cat <<EOF
-Usage: $0 [--yes] [--allow-non-removable] /dev/DEVICE
+Usage: $0 [--yes] [--allow-non-removable] [-no-gcc] /dev/DEVICE
 
 Build 64-dem, partition a USB drive, and install BIOS/UEFI boot files.
 
 Options:
   --yes                    Skip the typed-device confirmation
   --allow-non-removable    Permit a device not marked removable by Linux
+  -no-gcc, --no-gcc        Omit GCC and GNU Binutils source trees from the USB filesystem
   -h, --help               Show this help
 EOF
 }
 
 while (($#)); do
     case "$1" in
+        -no-gcc|--no-gcc)
+            OMIT_TOOLCHAIN=true
+            shift
+            ;;
         --yes)
             ASSUME_YES=true
             shift
@@ -149,6 +155,13 @@ if ((BOOT_SIZE > 440)); then
     exit 1
 fi
 
+SHELL_SOURCE="$ROOT_DIR/shell"
+if [[ "$OMIT_TOOLCHAIN" == true ]]; then
+    source "$ROOT_DIR/include/stage-shell.sh"
+    stage_shell_without_toolchain "$SHELL_SOURCE" "$BUILD_DIR/shell"
+    SHELL_SOURCE="$BUILD_DIR/shell"
+fi
+
 echo "Creating an MBR partition table on $TARGET..."
 sudo "$WIPEFS" --all --force "$TARGET"
 sudo "$SFDISK" --wipe always --wipe-partitions always "$TARGET" <<EOF
@@ -172,7 +185,7 @@ echo "Installing the BIOS loader into the MBR..."
 sudo dd if="$BUILD_DIR/boot.bin" of="$TARGET" bs=1 count="$BOOT_SIZE" conv=notrunc,fsync status=none
 
 echo "Copying boot/, EFI/, and shell/ to the USB filesystem..."
-sudo mcopy -i "$PARTITION" -s "$ROOT_DIR/boot" "$ROOT_DIR/EFI" "$ROOT_DIR/shell" ::/
+sudo mcopy -i "$PARTITION" -s "$ROOT_DIR/boot" "$ROOT_DIR/EFI" "$SHELL_SOURCE" ::/
 
 echo "Updating FAT32 FSInfo..."
 # fsck.fat recalculates the free-cluster count after the file copy. Exit status 1

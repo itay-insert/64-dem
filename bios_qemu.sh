@@ -10,15 +10,21 @@ PARTITION_START=2048
 SECTOR_SIZE=512
 RUN_QEMU=true
 BUILD=true
+OMIT_TOOLCHAIN=false
 BOOTLOADER=""
 
 usage() {
-    printf 'Usage: %s [--no-run] [--no-build] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
+    printf 'Usage: %s [--no-run] [--no-build] [-no-gcc] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
+    printf '  -no-gcc, --no-gcc   Omit GCC and GNU Binutils source trees from the image\n'
 }
 
 EXTRA_QEMU_ARGS=()
 while (($#)); do
     case "$1" in
+        -no-gcc|--no-gcc)
+            OMIT_TOOLCHAIN=true
+            shift
+            ;;
         --no-build)
             BUILD=false
             shift
@@ -129,7 +135,13 @@ echo "Formatting the partition as FAT32..."
 mkfs.fat -F 32 --offset "$PARTITION_START" -n 64DEM "$IMAGE" "$FAT_SIZE_KIB"
 
 echo "Copying boot, EFI, and shell directories..."
-cp -R -- "$ROOT_DIR"/{boot,EFI,shell} "$BUILD_DIR/"
+cp -R -- "$ROOT_DIR"/{boot,EFI} "$BUILD_DIR/"
+if [[ "$OMIT_TOOLCHAIN" == true ]]; then
+    source "$ROOT_DIR/include/stage-shell.sh"
+    stage_shell_without_toolchain "$ROOT_DIR/shell" "$BUILD_DIR/shell"
+else
+    cp -R -- "$ROOT_DIR/shell" "$BUILD_DIR/"
+fi
 mkdir -p "$BUILD_DIR/EFI/boot"
 cp -- "$BOOTLOADER" "$BUILD_DIR/EFI/boot/BOOTX64.efi"
 mcopy -i "$IMAGE@@$PARTITION_OFFSET" -s "$BUILD_DIR/boot" "$BUILD_DIR/EFI" "$BUILD_DIR/shell" ::/

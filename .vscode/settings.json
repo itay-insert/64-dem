@@ -1,5 +1,6 @@
 {
     "C_Cpp.errorSquiggles": "disabled",
-    "chat.disableAIFeatures": true
+    "chat.disableAIFeatures": true,
+    "cmake.sourceDirectory": "/home/itay/64-dem/shell/binutils-gdb/zlib"
 }
 

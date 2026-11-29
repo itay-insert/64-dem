@@ -97,6 +97,24 @@ static void inc_strings(char *str0, char *str1, int size0, int size1) {
 }
 
 
+bool opath = false;
+
+
+static inline char *make_str(const char *str) {
+    int count = 0;
+    while (str[count] != '\n' && str[count] != '\0')
+        count++;
+
+    char *new_str = (char *)malloc(count+1);
+
+    for (int i = 0; i < count; i++)
+        new_str[i] = str[i];
+
+    new_str[count] = '\0';
+    return new_str;
+}
+
+
 
 int main() {
 
@@ -111,7 +129,8 @@ int main() {
         "start",
         "help",
         "disksts",
-        "beep"
+        "beep",
+        "run" // to run shell scripts
     };
 
 
@@ -208,18 +227,24 @@ int main() {
         printf("\n");
 
         char *command = buffer + (buffer[0] == '/');
+
+        another_path: 
         u64 count = sizeof(commands) / sizeof(u64);
         for (u64 i = 0; i < count; i++) {
-            int size = get_size(commands[i]);
+            int size = get_size((char *)commands[i]);
 
-
+            
 
             if (memcmp(command, commands[i], size) == 0 &&
                 (command[size] == ' ' || command[size] == '\0')) {
                 inc_strings(command, command+size, size, get_size(command+size));
                 switch (i) {
                     case 0 : {
-                        printf("%s", command + size + (command[size] == ' '));
+                        
+                        char *echo = make_str(command + size + (command[size] == ' '));                        
+                        printf("%s", echo);
+                        free(echo);
+                    
                         goto exit;
                     }
 
@@ -249,16 +274,24 @@ int main() {
                     }
 
                     case 6 : {
-                        ls(command + size + (command[size] == ' '));
+                        
+                        char *path = make_str(command + size + (command[size] == ' '));
+                        ls(path);
+                        free(path);
+                        
+                        ls(command + size + (command[size] == ' '));                        
+
                         goto exit;
                     }
                     
                     case 7 : {
-                        char *program = command + size;
-                        while (*program == ' ')
-                            ++program;
+                        const char *program_start = command + size;
+                        while (*program_start == ' ')
+                            ++program_start;
+                        char *program = make_str(program_start);
                         if (!*program) {
                             printf("Usage: start PROGRAM [FILENAME]");
+                            free(program);
                             goto exit;
                         }
                         char *argument = program;
@@ -269,13 +302,26 @@ int main() {
                             while (*argument == ' ')
                                 ++argument;
                         }
+                        // fs_start copies its argument from the caller's initial
+                        // mapping, which contains the stack but not the heap.
+                        char launch_argument[4096];
+                        int argument_length = get_size(argument);
+                        if ((size_t)argument_length >= sizeof(launch_argument)) {
+                            printf("start: filename is too long");
+                            free(program);
+                            goto exit;
+                        }
+                        if (argument_length)
+                            memcpy(launch_argument, argument, (size_t)argument_length + 1);
                         int fd = fs_open(program, RD_ONLY, 0);
                         if (fd < 0) {
                             printf("Cannot open %s", program);
+                            free(program);
                             goto exit;
                         }
-                        fs_start(fd, *argument ? (u64)argument : 0);
+                        fs_start(fd, argument_length ? (u64)launch_argument : 0);
                         fs_close(fd);
+                        free(program);
                         goto exit;
                     }
 
@@ -294,9 +340,49 @@ int main() {
                     case 10 : {
                         unsigned int hz = 0;
                         u64 ms = 0;
-                        take_values(command + size + (command[size] == ' '), &hz, &ms);
+                        char *args = make_str(command + size + (command[size] == ' '));
+                        take_values(args, &hz, &ms);
                         beep(hz, ms);
+                        free(args);
                         goto exit;
+                    }
+
+                    case 11 : {
+                        char *file = make_str(command+size+1);
+                        int fd = fs_open(file, RD_WR, 0666);
+                        struct fs_stat st;
+                        if (fs_stat(file, &st) != 0) {
+                            printf("write: failed to get stat for file %s\n", file);
+                            fs_close(fd);
+                            break;;
+                        }
+
+                        u64 index = 0;
+                        u64 size = st.size;
+                        char *file_buff = (char *)malloc(size);
+
+                        fs_read(fd, file_buff, size);
+
+                        opath = true;
+                        while (index < size) {
+                            command = (char *)(file_buff + index);
+                            goto another_path;
+                            return_place:
+                            while (file_buff[index] != '\n') {
+                                index++;
+                                if (index >= size)
+                                    goto exit_run;
+                            }
+
+                            index++;
+                        } 
+
+                        exit_run:
+                        opath = false;
+
+                        free(file_buff);
+                        free(file);
+                        fs_close(fd);
                     }
         
                 }
@@ -308,6 +394,10 @@ int main() {
         }
 
         exit:
+        if (opath)
+            goto return_place;
+
+
         memset(buffer, 0, 256);
 
         

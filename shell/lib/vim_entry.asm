@@ -4,6 +4,7 @@ global _exit
 global exit
 extern main
 extern dem_vim_init
+extern sys_exit
 
 section .text.start progbits alloc exec nowrite align=1
 _start:
@@ -27,9 +28,7 @@ _start:
 section .text
 exit:
 _exit:
-    mov eax, 4
-    syscall
-    ud2
+    jmp sys_exit
 
 section .rodata
 name: db "vim", 0

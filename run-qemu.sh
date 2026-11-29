@@ -12,6 +12,7 @@ CPU_MODEL="${QEMU_CPU:-}"
 ACCELERATOR="${QEMU_ACCEL:-}"
 BOOTLOADER="${BOOTLOADER_IMAGE:-}"
 BUILD=true
+IMAGE_OPTIONS=()
 HEADLESS=false
 
 usage() {
@@ -22,6 +23,7 @@ Build and run 64-dem in QEMU using x86-64 UEFI firmware.
 
 Options:
   --no-build           Run the existing binaries without rebuilding them
+  -no-gcc, --no-gcc    Omit GCC and GNU Binutils source trees from the image
   --memory SIZE        Guest RAM size (default: 512M)
   --vga-memory MB      VGA memory in MB (default: 2)
   --cpu MODEL          Override QEMU's default CPU model
@@ -46,6 +48,10 @@ EOF
 EXTRA_QEMU_ARGS=()
 while (($#)); do
     case "$1" in
+        -no-gcc|--no-gcc)
+            IMAGE_OPTIONS=(-no-gcc)
+            shift
+            ;;
         --no-build)
             BUILD=false
             shift
@@ -222,7 +228,7 @@ fi
 # Use the same MBR/FAT32 image as BIOS boot, including stage1 in sector zero
 # and the standard x86-64 UEFI fallback boot path.
 bash "$ROOT_DIR/bios_qemu.sh" --no-run --no-build \
-    --image "$TEMP_DIR/disk.img" --bootloader "$BOOTLOADER"
+    --image "$TEMP_DIR/disk.img" --bootloader "$BOOTLOADER" "${IMAGE_OPTIONS[@]}"
 
 QEMU_ARGS+=(
     -machine q35,pcspk-audiodev=spk
