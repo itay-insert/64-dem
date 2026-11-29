@@ -23,7 +23,7 @@ class BasicTerminal {
 };
 
 
-#define INT 0
+
 #define U8 1
 #define U16 2
 #define U32 3
