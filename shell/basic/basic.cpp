@@ -140,20 +140,24 @@ const char *commands[] = {
 
 static inline void init_variable_object(variable_object *obj, u8 type, char *name) {
     obj->name = name;
+    obj->type = type;
 
-    switch (type) {
-
-        case INT: {
-            obj->buff = new u8[4]; // allocate a dword
-            obj->size = 4;
-            break;
-        }
-
-       
-
-        default: {
-            break;
-        }
+    if (type == I8 || type == U8) {
+        obj->buff = new u8[1];
+        memset(obj->buff, 0, 1);
+        obj->size = 1;
+    } else if (type == I16 || type == U16) {
+        obj->buff = new u8[2];
+        memset(obj->buff, 0, 2);
+        obj->size = 2;
+    } else if (type == I32 || type == U32) {
+        obj->buff = new u8[4];
+        memset(obj->buff, 0, 4);
+        obj->size = 4;
+    } else if (type == I64 || type == U64) {
+        obj->buff = new u8[8];
+        memset(obj->buff, 0, 8);
+        obj->size = 8;
     }
 }
 
