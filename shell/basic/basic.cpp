@@ -149,6 +149,8 @@ static inline void init_variable_object(variable_object *obj, u8 type, char *nam
             break;
         }
 
+       
+
         default: {
             break;
         }
@@ -193,6 +195,42 @@ u32 BasicInterperter::find_varindex_byname(char *name) {
 }
 
 
+static int make_type(char *type, char *cmd) {
+    int count = 0;
+    while (cmd[count] != ' ')
+        count++;
+
+    type = new char[count+1];
+
+    for (int i = 0; i < count; i++)
+        type[i] = cmd[i];
+
+
+    type[count] = '\0';
+    return count;
+}
+
+
+const char *types[] = {
+    "int",
+    "unsigned int",
+    "char",
+    "unsigned char",
+    "short",
+    "unsigned short",
+    "long",
+    "unsigned long"
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+     "u32",
+     "u64",
+};
+        
+
 void BasicInterperter::ParseCommand(char *cmd) {
     for (u64 i = 0; i < cmd_count; i++) {
         int size = get_size(commands[i]);
@@ -201,6 +239,9 @@ void BasicInterperter::ParseCommand(char *cmd) {
             switch (i) {
 
                 case 0x00: {
+                    char *type = NULL;
+                    int index = make_type(type, cmd+size+1);
+                    
                     allocate_variable(INT, make_name(cmd+size+1));
 
                 }
