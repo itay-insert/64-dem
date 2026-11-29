@@ -48,6 +48,8 @@ void move_cursor(int amt);
 void console_move_cursor(int columns, int lines);
 void console_put_char(unsigned char ch);
 void console_present(void);
+int set_fb(int hres, int vres, void *buff);
+void user_present(int hres, int vres);
 void cursor_Setpos(int coulmn, int row);
 u8 str_size(const char *str);
 void kprintf(const char *str);

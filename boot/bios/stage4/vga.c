@@ -426,3 +426,4 @@ void cursor_Setpos(int coulmn, int row) {
 	cursor.coulmn = pos % cols;
 	cursor.row = pos / cols;
 }
+

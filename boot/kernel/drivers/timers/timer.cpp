@@ -103,3 +103,12 @@ extern "C" u64 read_freq() {
     u64 freq = source->read_freq();
     return freq;
 }
+
+
+extern "C" u64 timer_read() {
+    Timer *timer = (Timer *)timeradd;
+    TimerSource *source = timer->Src;
+
+    u64 current_tick = source->read();
+    return current_tick;
+}

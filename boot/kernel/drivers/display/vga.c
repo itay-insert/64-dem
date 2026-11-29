@@ -864,3 +864,84 @@ void ClearRow(int row) {
             draw_pixel(j, i, 0);
     }
 }
+
+
+static u64 CopyNumerator;
+static u64 CopyDenominator;
+
+static void calculate_scale(int hres, int vres) {
+    if ((u64)hres * ver_res >= (u64)vres * hor_res) {
+        CopyNumerator = hor_res;
+        CopyDenominator = hres;
+    } else {
+        CopyNumerator = ver_res;
+        CopyDenominator = vres;
+    }
+}
+
+
+void *buffer = NULL;
+static int user_hres;
+static int user_vres;
+
+int set_fb(int hres, int vres, void *buff) {
+    if (buff == NULL || hres <= 0 || vres <= 0 ||
+        hres > hor_res || vres > ver_res)
+        return 1;
+
+    calculate_scale(hres, vres);
+    buffer = buff;
+    user_hres = hres;
+    user_vres = vres;
+    mode = FB;
+    return 0;
+}
+
+void user_present(int hres, int vres) {
+    if (fb_addr == 0 || buffer == NULL || hres != user_hres || vres != user_vres)
+        return;
+
+    const u32 *source = buffer;
+    int width = (u64)hres * CopyNumerator / CopyDenominator;
+    int height = (u64)vres * CopyNumerator / CopyDenominator;
+    int left = (hor_res - width) / 2;
+    int top = (ver_res - height) / 2;
+    int right = left + width;
+    int bottom = top + height;
+
+    for (int y = 0; y < ver_res; y++) {
+        if (y < top || y >= bottom) {
+            for (int x = 0; x < hor_res; x++)
+                draw_pixel(x, y, 0);
+        } else {
+            for (int x = 0; x < left; x++)
+                draw_pixel(x, y, 0);
+            for (int x = right; x < hor_res; x++)
+                draw_pixel(x, y, 0);
+        }
+    }
+
+    int y0 = 0;
+    for (int y = 0; y < vres; y++) {
+        int y1 = ((u64)y + 1) * CopyNumerator / CopyDenominator;
+        const u32 *source_row = source + (u64)y * hres;
+        int x0 = 0;
+        for (int x = 0; x < hres; x++) {
+            int x1 = ((u64)x + 1) * CopyNumerator / CopyDenominator;
+            u32 pixel = source_row[x];
+            for (int dy = y0; dy < y1; dy++) {
+                for (int dx = x0; dx < x1; dx++)
+                    draw_pixel(left + dx, top + dy, pixel);
+            }
+            x0 = x1;
+        }
+        y0 = y1;
+    }
+
+}
+
+
+void sys_present(void) {
+    user_present(user_hres, user_vres);
+    present();
+}

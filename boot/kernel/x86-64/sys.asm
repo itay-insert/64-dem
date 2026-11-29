@@ -11,6 +11,7 @@ extern SaveProccessRegs
 extern current_proccess
 extern render_rights
 
+extern mode
 extern kernel_stack
 extern current_user_rsp
 extern kprintf
@@ -44,6 +45,9 @@ extern cpy_memcons
 extern get_memcons_size
 extern draw_cursor
 extern ClearRow
+extern set_fb
+extern sys_present
+extern timer_read
 
 extern sys_exit
 
@@ -112,6 +116,9 @@ mov eax, dword [rel current_proccess]
 cmp eax, dword [rel render_rights]
 jne exit_vga_stub
 pop rax
+
+cmp dword [rel mode], 0
+jne skip_stdout
 
 ; kprintf
 cmp qword [rel save_sysnum], 0
@@ -232,6 +239,27 @@ jmp vga_exit
 skip_clear_row:
 
 
+skip_stdout:
+
+cmp qword [rel save_sysnum], 16
+jne skip_fb
+call set_fb ; syscall to request framebuffer
+jmp vga_exit
+skip_fb:
+
+
+cmp qword [rel mode], 1
+jne skip_fb_present
+
+cmp qword [rel save_sysnum], 17
+jne skip_present
+call sys_present ; sys to present user framebuffer
+jmp vga_exit
+skip_present:
+
+
+skip_fb_present:
+
 vga_exit:
 add rsp, 8
 ret
@@ -284,6 +312,11 @@ call read_freq
 jmp time_exit
 skip_readfreq:
 
+cmp qword [rel save_sysnum], 3
+jne skip_read
+call timer_read
+jmp time_exit
+skip_read:
 
 time_exit:
 add rsp, 8

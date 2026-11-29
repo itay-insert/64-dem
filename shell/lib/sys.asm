@@ -35,6 +35,9 @@ global get_memcons
 global get_memcons_size
 global draw_cursor
 global clear_row
+global set_fb
+global sys_present
+global timer_read
 
 
 kprintf:
@@ -148,7 +151,7 @@ set_begin:
     ret
 
 read_freq:
-    mov rax, 0x300000003 ; syscall to read timer frequency
+    mov rax, 0x300000002 ; syscall to read timer frequency
     syscall
     ret
 
@@ -204,5 +207,20 @@ draw_cursor:
 
 clear_row:
     mov rax, 15
+    syscall
+    ret
+
+set_fb:
+    mov rax, 16
+    syscall
+    ret
+
+sys_present:
+    mov rax, 17
+    syscall
+    ret
+
+timer_read:
+    mov rax, 0x300000003
     syscall
     ret

@@ -54,6 +54,9 @@ void get_memcons(void *buffer);
 u64 get_memcons_size(void);
 void draw_cursor(int color);
 void clear_row(int row);
+void set_fb(int hres, int vres);
+void sys_present(void);
+u64 timer_read();
 
 
 KERNEL_EXTERN_C_END
