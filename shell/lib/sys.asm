@@ -38,6 +38,7 @@ global clear_row
 global set_fb
 global sys_present
 global timer_read
+global restore_stdout
 
 
 kprintf:
@@ -222,5 +223,10 @@ sys_present:
 
 timer_read:
     mov rax, 0x300000003
+    syscall
+    ret
+
+restore_stdout:
+    mov rax, 18
     syscall
     ret

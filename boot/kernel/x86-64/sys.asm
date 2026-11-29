@@ -48,6 +48,7 @@ extern ClearRow
 extern set_fb
 extern sys_present
 extern timer_read
+extern restore_stdout
 
 extern sys_exit
 
@@ -259,6 +260,13 @@ skip_present:
 
 
 skip_fb_present:
+
+
+cmp qword [rel save_sysnum], 18
+jne skip_restore
+call restore_stdout ; syscall to restore STDOUT text mode
+jmp vga_exit
+skip_restore:
 
 vga_exit:
 add rsp, 8

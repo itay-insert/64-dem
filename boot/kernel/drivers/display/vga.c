@@ -945,3 +945,8 @@ void sys_present(void) {
     user_present(user_hres, user_vres);
     present();
 }
+
+
+void restore_stdout(void) {
+    mode = STDOUT;
+}
