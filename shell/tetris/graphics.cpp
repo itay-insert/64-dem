@@ -67,46 +67,69 @@ static void outside(void) {
 
 
     for (u8 i = 0; i < 8; i++) {
-        int x = blocks[i].coulmn;
-        int y = blocks[i].row;
+        if (blocks[i].on) {
+            int x = blocks[i].coulmn;
+            int y = blocks[i].row;
 
-        if (x < 0) {
-            int distance = -x; // neg the neg
-            directions[LEFT] = distance;
-            dir_flag |= (1 << LEFT);
-        } else if (x > 9) {
-            int distance = x - 9;
-            directions[RIGHT] = distance;
-            dir_flag |= (1 << RIGHT);
-        } 
+            if (x < 0) {
+                int distance = -x; // neg the neg
+                directions[LEFT] = distance;
+                dir_flag |= (1 << LEFT);
+            } else if (x > 9) {
+                int distance = x - 9;
+                directions[RIGHT] = distance;
+                dir_flag |= (1 << RIGHT);
+            } 
 
 
-        if (y < 0) {
-            int distance = -y; // neg the neg
-            directions[UP] = distance;
-            dir_flag |= (1 << UP);
-        } else if (y > 19) {
-            int distance = y - 19;
-            directions[DOWN] = distance;
-            dir_flag |= (1 << DOWN);
+            if (y < 0) {
+                int distance = -y; // neg the neg
+                directions[UP] = distance;
+                dir_flag |= (1 << UP);
+            } else if (y > 19) {
+                int distance = y - 19;
+                directions[DOWN] = distance;
+                dir_flag |= (1 << DOWN);
+            }
+
         }
 
     }
     
 }
 
+int *current_row = nullptr;
+int *current_coulmn = nullptr;
+
 static void MoveBlocks(int x_amt, int y_amt) {
+    *current_row += y_amt;
+    *current_coulmn += x_amt;
+
     for (u8 i = 0; i < 8; i++) {
-        blocks[i].coulmn += x_amt;
-        blocks[i].row += y_amt;
+        if (blocks[i].on) {
+            blocks[i].coulmn += x_amt;
+            blocks[i].row += y_amt;
+        }
     }
 }
 
 static void move_blocks(void) {
     if (dir_flag & LEFT_MASK) 
+        MoveBlocks(directions[LEFT], 0);
+    else if (dir_flag & RIGHT_MASK)
+        MoveBlocks(-directions[RIGHT], 0);
+    
+    if (dir_flag & UP_MASK)
+        MoveBlocks(0, directions[UP]);
+    else if (dir_flag & DOWN_MASK)
+        MoveBlocks(0, -directions[DOWN]);
+
 }
 
-void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn, u8 flip) {
+void draw_tetromino(tetromino_descriptor *tetromino, int *row, int *coulmn, u8 flip) {
+    current_row = row;
+    current_coulmn = coulmn;
+
     u8 color = tetromino->color;
     u8 *map = tetromino->map;
     // save tetromino map and color
@@ -125,6 +148,9 @@ void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn, u8 fli
             move_blocks();
     } while (dir_flag);
     
-  
+    for (u8 i = 0; i < 8; i++) {
+        if (blocks[i].on)
+            draw_block(color, blocks[i].row, blocks[i].coulmn);
+    }
 }
 

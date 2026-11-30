@@ -9,7 +9,7 @@ int coulmns = 0;
 
 u32 *framebuffer = nullptr;
 
-int padding = 220;
+int padding = 80;
 
 u8 fps = 0; 
 
@@ -50,12 +50,6 @@ extern "C" int main() {
         return 1;
     }
 
-    int row = 0;
-    int coulmn = 0;
-
-    for (u8 i = 0; i < 7; i++) 
-        draw_tetromino(&tetrominos[i], row + ((i >> 1) << 1), coulmn + ((i & 1) * 6), 0);
-    
 
 
     while (1) {

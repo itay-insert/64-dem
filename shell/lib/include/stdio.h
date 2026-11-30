@@ -170,7 +170,7 @@ static inline int max(int a, int b) {
 }
 
 
-static inline min(int a, int b) {
+static inline int min(int a, int b) {
     if (a <= b)
         return a;
     else if (b < a)

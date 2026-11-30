@@ -32,7 +32,7 @@ void TetrominoObject::DrawObj(void) {
         flip &= 4;
 
 
-    draw_tetromino(type, row, coulmn, flip);
+    draw_tetromino(type, &row, &coulmn, flip);
 
     for (u8 i = 0; i < 8; i++)
         ObjBlocks[i] = blocks[i]; // save transformed block positions
