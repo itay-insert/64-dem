@@ -230,7 +230,9 @@ selection. `selected keyboard port ... interface ... endpoint ...` identifies th
 actual choice; the earlier `HID keyboard found` lines only identify candidates.
 
 Idle interrupt-IN requests remain pending silently until input arrives. Only
-initialization, first-report, and actual transfer-error diagnostics are printed.
+initialization, hotplug, and report or transfer errors emit HID diagnostics.
+These messages go to the QEMU debug stream. See the [USB driver guide](usb.md)
+for HID and mass-storage troubleshooting.
 
 ## Concurrent keyboard/storage validation
 

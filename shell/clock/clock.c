@@ -21,8 +21,10 @@ int main() {
         // Consume Escape from the same queue as the shell.
         u8 key = read_key(true, false);
         read_key(false, false);
-        if (key == 0x1b)
+        if (key == 0x1b) {
+            set_timeout();
             return 0;
+        }
 
     }
 }

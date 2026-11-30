@@ -110,8 +110,10 @@ static int viewer(void) {
     u8 key = read_key(true, false);
 
 
-    if (key == 0x1b)
+    if (key == 0x1b) {
+        set_timeout();
         return 1;
+    }
 
     switch (scancode) {
         case LEFT: {

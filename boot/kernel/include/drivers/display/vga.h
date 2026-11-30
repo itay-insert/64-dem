@@ -33,6 +33,7 @@ void draw_16color(int x, int y, int color_index);
 void Set_GlobalTextColor(int color_index);
 void qemu_debug_putc(char ch);
 void qemu_debug_print(const char *str);
+void qemu_debug_printf(const char *str, ...);
 void qemu_debug_hex_u64(u64 value);
 void draw_char(char ch, int coulmn, int row);
 void draw_cursor(int color_index);

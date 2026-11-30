@@ -49,6 +49,8 @@ extern set_fb
 extern sys_present
 extern timer_read
 extern restore_stdout
+extern set_timeout
+extern get_max_ticks
 
 extern sys_exit
 
@@ -104,6 +106,9 @@ save_sysnum dq 0
 
 exit_vga_stub:
 pop rax
+cmp dword [rel save_sysnum], 16
+jne vga_exit
+mov eax, 1 ; set_fb failed because the caller does not own the display
 jmp vga_exit
 
 
@@ -249,7 +254,7 @@ jmp vga_exit
 skip_fb:
 
 
-cmp qword [rel mode], 1
+cmp dword [rel mode], 1
 jne skip_fb_present
 
 cmp qword [rel save_sysnum], 17
@@ -325,6 +330,13 @@ jne skip_read
 call timer_read
 jmp time_exit
 skip_read:
+
+
+cmp qword [rel save_sysnum], 4
+jne skip_max
+call get_max_ticks
+jmp time_exit
+skip_max:
 
 time_exit:
 add rsp, 8
@@ -483,6 +495,12 @@ call beep
 jmp exit
 skip_beep:
 
+
+cmp rax, 8
+jne skip_timeout
+call set_timeout ; syscall to clear input buffers and set the input timeout
+jmp exit
+skip_timeout:
 
 exit:
 

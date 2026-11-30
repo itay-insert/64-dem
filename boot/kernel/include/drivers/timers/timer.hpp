@@ -12,6 +12,7 @@ class SimpleTimer {
 
 class TimerSource {
     public:
+        u64 max_ticks; 
         virtual u64 read() = 0;
         virtual u64 read_freq() = 0;
         SimpleTimer hw;

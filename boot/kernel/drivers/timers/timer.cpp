@@ -59,8 +59,10 @@ Timer::Timer() {
             printf("Kernel: %s not found\n", names[i]);
         } else {
             if (memcmp(signs[i], "FACP", 4) == 0) {
+                FADT *fadt = ret.table.table0;
                 Src = new PMTimer;
                 Src->hw.Timer_init(ret.simple_timer, names[i], signs[i]);
+                Src->max_ticks = (fadt->flags & (1u << 8)) ? 0xFFFFFFFF : 0x00FFFFFF;
                 break;
             } else if (memcmp(signs[i], "HPET", 4) == 0) {
                 HPET *hpet = new HPET;
@@ -111,4 +113,12 @@ extern "C" u64 timer_read() {
 
     u64 current_tick = source->read();
     return current_tick;
+}
+
+
+extern "C" u64 get_max_ticks() { 
+    Timer *timer = (Timer *)timeradd;
+    TimerSource *source = timer->Src;
+
+    return source->max_ticks;
 }

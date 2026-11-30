@@ -366,7 +366,18 @@ static inline void cursor_dec(void) {
 }
 
 
-text_data print_unsigned(unsigned int x, text_data td)
+static text_data print_character(char ch, text_data td, bool debug_only) {
+    if (debug_only) {
+        qemu_debug_putc(ch);
+        return td;
+    }
+
+    draw_char(ch, cursor.coulmn, cursor.row);
+    return cursor_inc(td);
+}
+
+
+static text_data print_unsigned(unsigned int x, text_data td, bool debug_only)
 {
     char buffer[10];   // enough for a 32-bit unsigned int
     int i = 0;
@@ -377,14 +388,13 @@ text_data print_unsigned(unsigned int x, text_data td)
     } while (x != 0);
 
     while (i > 0) {
-        draw_char(buffer[--i], cursor.coulmn, cursor.row);
-		td = cursor_inc(td);
+        td = print_character(buffer[--i], td, debug_only);
 	}
 
     return td;
 }
 
-text_data print_unsigned_long(unsigned long x, text_data td)
+static text_data print_unsigned_long(unsigned long x, text_data td, bool debug_only)
 {
     char buffer[20];
     int i = 0;
@@ -395,80 +405,75 @@ text_data print_unsigned_long(unsigned long x, text_data td)
     } while (x != 0);
 
     while (i > 0) {
-        draw_char(buffer[--i], cursor.coulmn, cursor.row);
-		td = cursor_inc(td);
+        td = print_character(buffer[--i], td, debug_only);
 	}
 
     return td;
 }
 
-text_data print_int(int x, text_data td)
+static text_data print_int(int x, text_data td, bool debug_only)
 {
     if (x < 0) {
-        draw_char('-', cursor.coulmn, cursor.row);
-		td = cursor_inc(td);
+        td = print_character('-', td, debug_only);
 
         // Handle the most negative int safely
         unsigned int u = (unsigned int)(-(x + 1)) + 1;
 
-        td = print_unsigned(u, td);
+        td = print_unsigned(u, td, debug_only);
     } else {
-        td = print_unsigned((unsigned int)x, td);
+        td = print_unsigned((unsigned int)x, td, debug_only);
     }
 
     return td;
 }
 
-text_data print_long(long x, text_data td)
+static text_data print_long(long x, text_data td, bool debug_only)
 { 
     if (x < 0) {
-        draw_char('-', cursor.coulmn, cursor.row);
-		td = cursor_inc(td);
+        td = print_character('-', td, debug_only);
 
         // Handle LONG_MIN safely
         unsigned long u = (unsigned long)(-(x + 1)) + 1;
 
-        td = print_unsigned_long(u, td);
+        td = print_unsigned_long(u, td, debug_only);
     } else {
-        td = print_unsigned_long((unsigned long)x, td);
+        td = print_unsigned_long((unsigned long)x, td, debug_only);
     }
 
     return td;
 }
 
-text_data print_byte_hex(u8 b, text_data td)
+static text_data print_byte_hex(u8 b, text_data td, bool debug_only)
 {
     char hex[] = "0123456789ABCDEF";
 
     char high = hex[(b >> 4) & 0xF];
     char low  = hex[b & 0xF];
 
-    draw_char(high, cursor.coulmn, cursor.row);
-	td = cursor_inc(td);
+    td = print_character(high, td, debug_only);
 
-    draw_char(low, cursor.coulmn, cursor.row);
-	td = cursor_inc(td);
+    td = print_character(low, td, debug_only);
     return td;
 }
 
-text_data print_word_hex(u16 w, text_data td)
+static text_data print_word_hex(u16 w, text_data td, bool debug_only)
 {
-    td = print_byte_hex((u8)(w >> 8), td);
-    td = print_byte_hex((u8)(w & 0xFF), td);
+    td = print_byte_hex((u8)(w >> 8), td, debug_only);
+    td = print_byte_hex((u8)(w & 0xFF), td, debug_only);
     return td;
 }
 
-text_data print_dword_hex(u32 d, text_data td)
+static text_data print_dword_hex(u32 d, text_data td, bool debug_only)
 {
-    td = print_word_hex((u16)(d >> 16), td);
-    td = print_word_hex((u16)(d & 0xFFFF), td);
+    td = print_word_hex((u16)(d >> 16), td, debug_only);
+    td = print_word_hex((u16)(d & 0xFFFF), td, debug_only);
     return td;
 }
 
-text_data print_qword_hex(u64 q, text_data td)
+static text_data print_qword_hex(u64 q, text_data td, bool debug_only)
 {
-    td = print_dword_hex((u32)(q >> 32), td);
-    td = print_dword_hex((u32)(q & 0xFFFFFFFFULL), td);
+    td = print_dword_hex((u32)(q >> 32), td, debug_only);
+    td = print_dword_hex((u32)(q & 0xFFFFFFFFULL), td, debug_only);
     return td;
 }
 
@@ -484,9 +489,7 @@ void cursor_Setpos(int coulmn, int row) {
     cursor.row = clamp_coordinate(row, rows);
 }
 
-text_data printf(const char *str, ...) {
-	va_list args;
-	va_start (args, str);
+static text_data print_format(const char *str, va_list args, bool debug_only) {
 	
 	text_data td;
 
@@ -497,6 +500,10 @@ text_data printf(const char *str, ...) {
     while (*p_str != '\0') {
         if (*p_str == '\n') {
             qemu_debug_putc('\n');
+            if (debug_only) {
+                p_str++;
+                continue;
+            }
             if (memory_console) {
                 memcons[memcons_index] = '\n';
                 memcons_index++;
@@ -512,37 +519,35 @@ text_data printf(const char *str, ...) {
 			switch (*p_str) {
 
 				case 'd':
-					td = print_int(va_arg(args, int), td);
+					td = print_int(va_arg(args, int), td, debug_only);
 					break;
 
 				case 'u':
 					if (p_str[1] == 'x') {
-						td = print_dword_hex(va_arg(args, unsigned int), td);
+						td = print_dword_hex(va_arg(args, unsigned int), td, debug_only);
 						p_str++;
 					} else {
-						td = print_unsigned(va_arg(args, unsigned int), td);
+						td = print_unsigned(va_arg(args, unsigned int), td, debug_only);
 					}
 					break;
 				
 				case 'l':
 					p_str++;
 					if (*p_str == 'd') {
-						td = print_long(va_arg(args, long), td);
+						td = print_long(va_arg(args, long), td, debug_only);
 					} else if (*p_str == 'u') {
-						td = print_unsigned_long(va_arg(args, unsigned long), td);
+						td = print_unsigned_long(va_arg(args, unsigned long), td, debug_only);
 					} else if (*p_str == 'x') {
-						td = print_qword_hex(va_arg(args, u64), td);
+						td = print_qword_hex(va_arg(args, u64), td, debug_only);
 					} else {
-						draw_char('%', cursor.coulmn, cursor.row);
-						td = cursor_inc(td);
-						draw_char('l', cursor.coulmn, cursor.row);
-						td = cursor_inc(td);
+						td = print_character('%', td, debug_only);
+						td = print_character('l', td, debug_only);
 						p_str--;
 					}
 					break;
 				
 				case 'b':
-					td = print_byte_hex((u8)va_arg(args, int), td);
+					td = print_byte_hex((u8)va_arg(args, int), td, debug_only);
 					break;
 
 				case 's': {
@@ -550,46 +555,56 @@ text_data printf(const char *str, ...) {
 					if (value == 0)
 						value = "(null)";
 					while (*value != '\0') {
-						draw_char(*value, cursor.coulmn, cursor.row);
-						td = cursor_inc(td);
+						td = print_character(*value, td, debug_only);
 						value++;
 					}
 					break;
 				}
 				case 'c': {
                     char ch = (char)va_arg(args, int);
-                    draw_char(ch, cursor.coulmn, cursor.row);
-                    td = cursor_inc(td);
+                    td = print_character(ch, td, debug_only);
                     break;
                 }
 
 				case 'w':
-					td = print_word_hex((u16)va_arg(args, int), td);
+					td = print_word_hex((u16)va_arg(args, int), td, debug_only);
 					break;
 				
 				default:
 					p_str--;
-					draw_char((char)*p_str, cursor.coulmn, cursor.row);
-					td = cursor_inc(td);
+					td = print_character((char)*p_str, td, debug_only);
 					break;
 			}
 		}
 		else {
-            draw_char((char)*p_str, cursor.coulmn, cursor.row);
-			td = cursor_inc(td);
+            td = print_character((char)*p_str, td, debug_only);
         }
 		p_str++;
     }
 
-    if (memory_console) {
-        cursor_Setpos(td.coulmn, td.row);
+    if (!debug_only) {
+        if (memory_console)
+            cursor_Setpos(td.coulmn, td.row);
+        present();
     }
-
-    present();
-	va_end(args);
 	return td;
 }
 
+text_data printf(const char *str, ...) {
+    va_list args;
+    va_start(args, str);
+    text_data td = print_format(str, args, false);
+    va_end(args);
+    return td;
+}
+
+
+void qemu_debug_printf(const char *str, ...) {
+    va_list args;
+    va_start(args, str);
+    print_format(str, args, true);
+    va_end(args);
+}
 
 void console_move_cursor(int columns, int lines) {
     cursor_Setpos(cursor.coulmn + columns, cursor.row + lines);

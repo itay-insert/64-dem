@@ -48,6 +48,12 @@ upon entering the kernel's virtual entry it checks the paging flag to see that i
 ## Verification
 this operating system was tested on at least 6 different modern computers and is confirmed to work on real x86-64 UEFI compatible machines.
 
+## Driver documentation
+
+The [driver reference](docs/drivers.md) links to the USB HID, USB mass
+storage, and NVMe guides and lists troubleshooting entry points for the other
+kernel drivers.
+
 ## Running in QEMU
 
 Install QEMU and OVMF, then run:

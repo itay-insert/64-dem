@@ -333,7 +333,7 @@ int main() {
             if (row_str)
                 free(row_str);
 
-
+            set_timeout();
             return 0;
         }
    

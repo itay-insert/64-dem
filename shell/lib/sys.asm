@@ -39,6 +39,8 @@ global set_fb
 global sys_present
 global timer_read
 global restore_stdout
+global set_timeout
+global get_max_ticks
 
 
 kprintf:
@@ -228,5 +230,15 @@ timer_read:
 
 restore_stdout:
     mov rax, 18
+    syscall
+    ret
+
+set_timeout:
+    mov rax, 0x800000000 ; syscall to set input timeout
+    syscall
+    ret
+
+get_max_ticks:
+    mov rax, 0x300000004
     syscall
     ret

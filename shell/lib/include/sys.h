@@ -54,10 +54,12 @@ void get_memcons(void *buffer);
 u64 get_memcons_size(void);
 void draw_cursor(int color);
 void clear_row(int row);
-void set_fb(int hres, int vres, void *buff);
+int set_fb(int hres, int vres, void *buff);
 void sys_present(void);
 u64 timer_read();
 void restore_stdout(void);
+void set_timeout(void);
+u64 get_max_ticks(void);
 
 
 KERNEL_EXTERN_C_END

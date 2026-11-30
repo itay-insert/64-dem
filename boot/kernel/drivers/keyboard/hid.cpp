@@ -11,14 +11,14 @@ extern bool keyboard_usb_found;
 extern volatile u64 keyboard_irq_count;
 
 static void init_error(const char *reason) {
-    printf("USB keyboard: initialization failed: %s\n", reason);
+    qemu_debug_printf("USB keyboard: initialization failed: %s\n", reason);
 }
 
 void HIDK::init() {
     if (ready) return;
     controller = nullptr;
     if (!keyboard_usb_found) {
-        printf("USB keyboard: no boot-keyboard interrupt-IN endpoint discovered\n");
+        qemu_debug_printf("USB keyboard: no boot-keyboard interrupt-IN endpoint discovered\n");
         return;
     }
     if (!usb_addr || !timeradd) return init_error("USB/timer globals unavailable");
@@ -52,7 +52,7 @@ void HIDK::init() {
         return init_error("selected interface/endpoint is not a boot keyboard");
 
 
-    printf("USB keyboard: %s controller %u, port %u, interface %u, endpoint 0x%b, VID=0x%w PID=0x%w\n",
+    qemu_debug_printf("USB keyboard: %s controller %u, port %u, interface %u, endpoint 0x%b, VID=0x%w PID=0x%w\n",
         controller->vendor, (u32)index, (u32)device.port_number,
         (u32)interface.descriptor.bInterfaceNumber, interface.endpoints[ep].address,
         device.descriptor.idVendor, device.descriptor.idProduct);
@@ -66,7 +66,7 @@ void HIDK::init() {
     ready = controller->usb_register_interrupt(handle, sizeof(hid_keyboard_report), completion, this);
     if (!ready) return init_error("interrupt subscription rejected");
     if (ready) {
-        printf("USB keyboard: subscribed; %s; waiting for reports\n",
+        qemu_debug_printf("USB keyboard: subscribed; %s; waiting for reports\n",
             controller->usb_irq_ready() ? "MSI/MSI-X configured" : "polling");
         vendor[0] = 'U'; vendor[1] = 'S'; vendor[2] = 'B'; vendor[3] = 0;
         if (!usb->start_background_service(*timer->Src))
@@ -82,12 +82,12 @@ void HIDK::completion(void *context, const usb_transfer_result &result, const u8
     }
     if (result.status_code != TRANSFER_SUCCESS) {
         if (result.status_code == NOT_CONNECTED)
-            printf("USB keyboard: disconnected, hardware=0x%ux\n",
+            qemu_debug_printf("USB keyboard: disconnected, hardware=0x%ux\n",
                 result.hardware_status);
         else
-            printf("USB keyboard: transfer failed, status=%d hardware=0x%ux length=%u\n",
+            qemu_debug_printf("USB keyboard: transfer failed, status=%d hardware=0x%ux length=%u\n",
                 result.status_code, result.hardware_status, result.actual_length);
-        printf("USB keyboard: controller=%u index=%u endpoint_handle=0x%ux\n",
+        qemu_debug_printf("USB keyboard: controller=%u index=%u endpoint_handle=0x%ux\n",
             (u32)result.controller_type, (u32)result.controller_index,
             result.endpoint_handle);
         keyboard.process_report({}); // Release held keys on terminal failure.
@@ -100,7 +100,7 @@ void HIDK::completion(void *context, const usb_transfer_result &result, const u8
     }
     if (result.actual_length != sizeof(hid_keyboard_report)) {
         if (!keyboard.warned_short_report) {
-            printf("USB keyboard: ignoring report of %u bytes (expected 8)\n", result.actual_length);
+            qemu_debug_printf("USB keyboard: ignoring report of %u bytes (expected 8)\n", result.actual_length);
             keyboard.warned_short_report = true;
         }
         return;

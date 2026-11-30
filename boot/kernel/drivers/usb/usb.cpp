@@ -452,7 +452,7 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
 
                 if (iclass == 0x03 && isubclass == 0x01) {
                     if (iprotocol == 0x01) {
-                        printf("USB.%s.%u:%u:%u.%u: HID keyboard found at the device in port 0x%b, interface 0x%w\n", vendor,
+                        qemu_debug_printf("USB.%s.%u:%u:%u.%u: HID keyboard found at the device in port 0x%b, interface 0x%w\n", vendor,
                             segment, bus, device, function, port, i);
                         usb_interface_endpoint usb_dev = {0};
                         usb_dev.cap = "USB HID";
@@ -462,7 +462,7 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
                         usb_dev.type = DEVICE_TYPE_KEYBOARD;
                         increase_usbdevices(usb_dev);
                     } else if (iprotocol == 0x02) {
-                        printf("USB.%s.%u:%u:%u.%u: HID mouse found at the device in port 0x%b, interface 0x%w\n", vendor,
+                        qemu_debug_printf("USB.%s.%u:%u:%u.%u: HID mouse found at the device in port 0x%b, interface 0x%w\n", vendor,
                             segment, bus, device, function, port, i);
                         usb_interface_endpoint usb_dev = {0};
                         usb_dev.cap = "USB HID";
@@ -528,7 +528,7 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
             (u64(controller.index) << 24) | (u64(port - 1) << 16) |
             (u64(keyboard_interface) << 8) | keyboard_endpoint;
         keyboard_usb_found = true;
-        printf("USB.%s: selected keyboard port %u interface %u endpoint 0x%b\n",
+        qemu_debug_printf("USB.%s: selected keyboard port %u interface %u endpoint 0x%b\n",
             vendor, (u32)port,
             (u32)Device.interfaces[keyboard_interface].descriptor.bInterfaceNumber,
             Device.interfaces[keyboard_interface].endpoints[keyboard_endpoint].address);
@@ -721,7 +721,7 @@ static void service_keyboard_port(usb_controller &controller, u8 index,
             keyboard_usb_found = true;
             port.hotplug_pending = false;
             keyboard.init();
-            printf("USB.%s: keyboard on port %u %s\n", controller.vendor,
+            qemu_debug_printf("USB.%s: keyboard on port %u %s\n", controller.vendor,
                    (u32)number, keyboard.ready ? "ready" : "enumerated without input");
         }
         // Other device classes may have active clients; leave their state owned.
@@ -751,7 +751,7 @@ static void service_keyboard_port(usb_controller &controller, u8 index,
     port.connected = false;
     if (!live) {
         port.hotplug_pending = false;
-        printf("USB.%s: keyboard removed from port %u\n", controller.vendor, (u32)number);
+        qemu_debug_printf("USB.%s: keyboard removed from port %u\n", controller.vendor, (u32)number);
         return;
     }
 
@@ -791,7 +791,7 @@ static void service_keyboard_port(usb_controller &controller, u8 index,
     port.hotplug_pending = false;
     if (is_selected_keyboard_port(controller, index)) {
         keyboard.init();
-        printf("USB.%s: keyboard on port %u %s\n", controller.vendor,
+        qemu_debug_printf("USB.%s: keyboard on port %u %s\n", controller.vendor,
                (u32)number, keyboard.ready ? "ready" : "enumerated without input");
     }
 }

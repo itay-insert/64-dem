@@ -7,6 +7,8 @@ void HPET::init() {
     const u64 cap = io_inq(base, hw.Mode);
     clong = (cap & (1ULL << 13)) != 0;
 
+    max_ticks = clong ? 0xffffffffffffffffULL : 0xffffffff;
+
     const u64 config = io_inq(base + 0x10, hw.Mode);
     io_outq(base + 0x10, config | 1ULL, hw.Mode);
 }
