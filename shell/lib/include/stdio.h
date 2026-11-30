@@ -162,6 +162,21 @@ static inline void MoveCursor(int amt, int color) {
     draw_cursor(color);
 }
 
+static inline int max(int a, int b) {
+    if (a >= b)
+        return a;
+    else if (b > a)
+        return b;
+}
+
+
+static inline min(int a, int b) {
+    if (a <= b)
+        return a;
+    else if (b < a)
+        return b;
+}
+
 
 KERNEL_EXTERN_C_END
 

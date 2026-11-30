@@ -53,16 +53,57 @@ static inline void transform_90(int *x, int *y, int x_base, int y_base, u8 flip)
 #define LEFT 2
 #define RIGHT 3
 
+#define UP_MASK (1 << 0)
+#define DOWN_MASK (1 << 1)
+#define LEFT_MASK (1 << 2)
+#define RIGHT_MASK (1 << 3)
 
-static bool outside(void) {
+int directions[4] = {0}; // everything 0
+u8 dir_flag = 0;
+
+static void outside(void) {
+    dir_flag = 0;
+    // set dir_flag to 0
+
+
     for (u8 i = 0; i < 8; i++) {
         int x = blocks[i].coulmn;
         int y = blocks[i].row;
 
+        if (x < 0) {
+            int distance = -x; // neg the neg
+            directions[LEFT] = distance;
+            dir_flag |= (1 << LEFT);
+        } else if (x > 9) {
+            int distance = x - 9;
+            directions[RIGHT] = distance;
+            dir_flag |= (1 << RIGHT);
+        } 
 
+
+        if (y < 0) {
+            int distance = -y; // neg the neg
+            directions[UP] = distance;
+            dir_flag |= (1 << UP);
+        } else if (y > 19) {
+            int distance = y - 19;
+            directions[DOWN] = distance;
+            dir_flag |= (1 << DOWN);
+        }
 
     }
     
+}
+
+static void MoveBlocks(int x_amt, int y_amt) {
+    for (u8 i = 0; i < 8; i++) {
+        blocks[i].coulmn += x_amt;
+        blocks[i].row += y_amt;
+    }
+}
+
+static void move_blocks(void) {
+    if (dir_flag & LEFT_MASK) 
 }
 
 void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn, u8 flip) {
@@ -75,10 +116,15 @@ void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn, u8 fli
         blocks[i].row = row + (i >> 2);
         blocks[i].coulmn = coulmn + (i & 0x03);
         transform_90(&blocks[i].coulmn, &blocks[i].row, coulmn, row, flip);
-
     }
 
-
-
+  
+    do {
+        outside(); // first call
+        if (dir_flag) 
+            move_blocks();
+    } while (dir_flag);
+    
+  
 }
 
