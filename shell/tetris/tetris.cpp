@@ -1,6 +1,7 @@
 #include "tetris.hpp"
 #include "pieces.hpp"
 #include "graphics.hpp"
+#include "collision.hpp"
 
 
 int rows = 0;
@@ -9,6 +10,12 @@ int coulmns = 0;
 u32 *framebuffer = nullptr;
 
 int padding = 220;
+
+u8 fps = 0; 
+
+static inline u64 calc_frames(u8 fps) {
+    return (read_freq() / fps);
+}
 
 extern "C" int main() {
     Get(&rows, &coulmns, getshellsize());
@@ -47,7 +54,7 @@ extern "C" int main() {
     int coulmn = 0;
 
     for (u8 i = 0; i < 7; i++) 
-        draw_tetromino(&tetrominos[i], row + ((i >> 1) << 1), coulmn + ((i & 1) * 6));
+        draw_tetromino(&tetrominos[i], row + ((i >> 1) << 1), coulmn + ((i & 1) * 6), 0);
     
 
 
@@ -64,12 +71,11 @@ extern "C" int main() {
             return 0;
         }
 
-        u64 frameticks = read_freq() / 60;
+        u64 frameticks = calc_frames(fps);
         u64 nextframe = (timer_read() + frameticks) % get_max_ticks();
 
         while (timer_read() < nextframe) {
-            __asm__ volatile("nop");
-            __asm__ volatile("pause"); // 60 fps loop
+            Game(&fps, scancode);
         }
 
         sys_present(); // present the user framebuffer

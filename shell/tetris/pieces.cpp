@@ -13,43 +13,50 @@ u32 vga16_color[16] = {
 tetromino_descriptor tetrominos[7] = {
     {
         {0, 0, 0, 0, 1, 1, 1, 1}, // I piece
-        Cyan
+        Cyan,
+        'I'
     },
 
 
     {
         {0, 1, 0, 0, 0, 1, 1, 1}, // J piece
-        Blue
+        Blue,
+        'J'
     },
 
 
     {
         {0, 0, 0, 1, 0, 1, 1, 1}, // L piece
-        Brown
+        Brown,
+        'L'
     },
 
 
     {
         {0, 1, 1, 0, 0, 1, 1, 0}, // O piece
-        Yellow
+        Yellow,
+        'O'
     },
 
 
     {
         {0, 1, 1, 0, 1, 1, 0, 0}, // S piece
-        Green
+        Green,
+        'S'
     },
 
 
     {
         {0, 1, 0, 0, 1, 1, 1, 0}, // T piece
-        Purple
+        Purple,
+        'T'
     },
 
 
     {
         {1, 1, 0, 0, 0, 1, 1, 0}, // Z piece
-        Red
+        Red,
+        'Z'
     },
 
 }; // tetris tetrominos
