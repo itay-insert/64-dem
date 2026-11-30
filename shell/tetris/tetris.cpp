@@ -1,12 +1,23 @@
 #include "tetris.hpp"
+#include "pieces.hpp"
+#include "graphics.hpp"
 
 
 int rows = 0;
 int coulmns = 0;
 
+u32 *framebuffer = nullptr;
+
+int padding = 220;
+
 extern "C" int main() {
     Get(&rows, &coulmns, getshellsize());
     cursor_Setpos(0, rows-1);
+
+    sizeX = 100 / width;
+    sizeY = 200 / hidth;
+
+
 
     constexpr int width = 320;
     constexpr int height = 200;
@@ -20,9 +31,11 @@ extern "C" int main() {
     }
 
     for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++)
+        for (int x = 0; x < width; x++) // fill screen with black
             fb[y * width + x] = 0;
     }
+
+    framebuffer = fb; // expose framebuffer to graphics.cpp
 
     if (set_fb(width, height, fb) != 0) {
         free(fb);
@@ -30,12 +43,19 @@ extern "C" int main() {
         return 1;
     }
 
+    int row = 0;
+    int coulmn = 0;
+
+    for (u8 i = 0; i < 7; i++) 
+        draw_tetromino(&tetrominos[i], row + ((i >> 1) << 1), coulmn + ((i & 1) * 6));
+    
+
+
     while (1) {
         u8 scancode = read_key(false, false);
         // read current scancode
 
-        if (scancode == 0x01) {
-            here:
+        if (scancode == 0x01) { // exit game if escape pressed
             restore_stdout();
             clear_screen();
             cursor_Setpos(0, 0);
@@ -49,10 +69,10 @@ extern "C" int main() {
 
         while (timer_read() < nextframe) {
             __asm__ volatile("nop");
-            __asm__ volatile("pause");
+            __asm__ volatile("pause"); // 60 fps loop
         }
 
-        sys_present();
+        sys_present(); // present the user framebuffer
     }
 
 }

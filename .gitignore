@@ -9,3 +9,4 @@ vim_checklist
 write.asm
 /shell/gcc/
 /shell/binutils-gdb/
+tetris.asm
