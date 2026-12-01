@@ -885,8 +885,9 @@ usb_device_descriptor ohci_controller::identify_device(u8 port, TimerSource &tim
         (0u << 11) |     // Direction from TD
         (8u << 16);      // Maximum packet size 8
 
-    volatile u32 *portreg = (volatile u32 *)port_to_address(port, controller.io_base);
-    bool device_is_low_speed = (*portreg & OHCI_RHPS_LSDA) != 0;
+    const bool device_is_low_speed = port > ports_count ?
+        ports[port - 1].downstream_speed == USB_SPEED_LOW :
+        (root_port_status(port) & OHCI_RHPS_LSDA) != 0;
     if (device_is_low_speed)
         ed->control |= ohci::ed::low_speed;
 
@@ -1101,7 +1102,7 @@ usb_device ohci_controller::set_address(usb_device_descriptor &desc, TimerSource
     usb_setup_packet *setup =
     (usb_setup_packet *)((u8 *)dummy_td + sizeof(ohci_td));
 
-    u8 address = allocate_usb_address(ports, ports_count);
+    u8 address = allocate_usb_address(ports, device_port_count());
     if (!address) {
         free_dma(alloc.virtual_address);
         return device;
@@ -1117,11 +1118,11 @@ usb_device ohci_controller::set_address(usb_device_descriptor &desc, TimerSource
 
     u32 max_packet_size = desc.bMaxPacketSize0;
 
-    volatile u32 *portreg =
-        (volatile u32 *)port_to_address(port, controller.io_base);
+    const bool low_speed = port > ports_count ?
+        ports[port - 1].downstream_speed == USB_SPEED_LOW :
+        (root_port_status(port) & OHCI_RHPS_LSDA) != 0;
 
-    bool low_speed = (*portreg & OHCI_RHPS_LSDA) != 0;
-
+    device.speed = low_speed ? USB_SPEED_LOW : USB_SPEED_FULL;
     if (low_speed && max_packet_size != 8) {
         device.discovered = false;
         free_dma(alloc.virtual_address);
@@ -1624,10 +1625,9 @@ void *ohci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
         return nullptr;
     }    
     
-    volatile u32 *portreg =
-        (volatile u32 *)port_to_address(port, controller.io_base);
-
-    bool low_speed = (*portreg & OHCI_RHPS_LSDA) != 0;
+    const bool low_speed = port > ports_count ?
+        ports[port - 1].downstream_speed == USB_SPEED_LOW :
+        (root_port_status(port) & OHCI_RHPS_LSDA) != 0;
 
     u32 ed_phys = (u32)alloc.physical_address;
     u32 setup_td_phys = ed_phys + sizeof(ohci_ed);
@@ -1856,6 +1856,10 @@ void *ohci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
 
     wait_ms(timer, 2);
 
+    if ((packet.BmRequestType & 0x60) == 0x20 && received != length) {
+        free_dma(alloc.virtual_address);
+        return nullptr;
+    }
     if (length) {
         void *ptr0 = (void *)((u8 *)setup + 8);
         void *ptr1 = kmalloc(length);
@@ -1920,10 +1924,7 @@ ohci_endpoint_state ohci_controller::configure_endpoint(usb_device device, u16 e
     endpoint.endpoint_address = device.interfaces[interface_index].endpoints[endpoint_index].address;
 
 
-    volatile u32 *port_reg = (volatile u32 *)port_to_address(device.port_number, controller.io_base);
-    u32 status = *port_reg;
-
-    endpoint.low_speed = status & OHCI_PORT_LSDA;
+    endpoint.low_speed = device.speed == USB_SPEED_LOW;
     endpoint.scheduled = false;
 
     endpoint.transfer_type = device.interfaces[interface_index].endpoints[endpoint_index].transfer_type;
@@ -2169,12 +2170,13 @@ usb_transfer_result ohci_controller::start_transfer(usb_async_request &async, u3
     u8 endpoint_index = (u8)(endpoint_address & 0x0000FF);
 
     if (controller.needs_reinit || (endpoint_address >> 24) || !ports ||
-        port_index >= ports_count) {
+        port_index >= (u32)device_port_count()) {
         transfer.status_code = FAILED;
         return transfer;
     }
 
-    if (!ports[port_index].connected) {
+    if (!ports[port_index].connected || (ports[port_index].root_port &&
+        !downstream_root_connected(ports[port_index]))) {
         printf("OHCI: error: invalid device port 0x%b not connected\n", ports[port_index].port_number);
         transfer.status_code = NOT_CONNECTED;
         return transfer; // return 1 for failure
@@ -2287,9 +2289,10 @@ void ohci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
     auto &ep = *(ohci_endpoint_state *)async.endpoint;
     const u8 port_index = (u8)(async.result.endpoint_handle >> 16);
     bool detached = false;
-    if (ports && port_index < ports_count) {
-        const u32 port_status = root_port_status(ports[port_index].port_number);
-        detached = !(port_status & CCS) || ports[port_index].hotplug_pending;
+    if (ports && port_index < (u32)device_port_count()) {
+        const auto &port = ports[port_index];
+        detached = port.root_port ? !port.connected || !downstream_root_connected(port) :
+                   !(root_port_status(port.port_number) & CCS) || port.hotplug_pending;
         if (detached) {
             ports[port_index].connected = false;
             ports[port_index].hotplug_pending = true;

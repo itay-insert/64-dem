@@ -35,7 +35,7 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=undefined \
 /tmp/64-dem-test-pci-irq
 
 c++ -std=c++11 -Wall -Wextra -Werror -O1 -g -fno-rtti \
-    -fsanitize=undefined $kernel_includes tests/test_hid_keyboard.cpp \
+    -fno-builtin -fsanitize=undefined $kernel_includes tests/test_hid_keyboard.cpp \
     boot/kernel/drivers/keyboard/hid_report.cpp \
     boot/kernel/drivers/keyboard/keyboard.cpp -o /tmp/64-dem-test-hid
 /tmp/64-dem-test-hid

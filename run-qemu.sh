@@ -23,7 +23,7 @@ Build and run 64-dem in QEMU using x86-64 UEFI firmware.
 
 Options:
   --no-build           Run the existing binaries without rebuilding them
-  -no-gcc, --no-gcc    Omit GCC and GNU Binutils source trees from the image
+  -no-gcc, --no-gcc    Copy shell/ without gcc/ and binutils-gdb/
   --memory SIZE        Guest RAM size (default: 512M)
   --vga-memory MB      VGA memory in MB (default: 2)
   --cpu MODEL          Override QEMU's default CPU model

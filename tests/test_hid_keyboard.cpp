@@ -6,6 +6,7 @@
 #include "drivers/acpiPM.hpp"
 GlobalKeyboard *globalkeyboard = nullptr;
 u64 acpiadd = 0;
+u64 timeradd = 0;
 extern "C" void interrupt_idle() {}
 extern "C" void usb_keyboard_hotplug() {}
 // Hardware discovery is excluded from this report decoder test.

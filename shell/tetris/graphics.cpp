@@ -1,5 +1,6 @@
 #include "tetris.hpp"
-#include "pieces.hpp"
+#include "graphics.hpp"
+#include "fonts.hpp"
 
 
 int width = 10; // tetris grid width
@@ -22,19 +23,11 @@ void draw_block(u8 color, int row, int coulmn) {
     // calculate x and y starting positions from row and coulmn using sizeY and sizeX
     for (int i = y; i < (y+sizeY); i++) {
         for (int j = x; j < (x+sizeX); j++) {
-            framebuffer[i * 320 + j] = vga16_color[color];
+            framebuffer[i * framebuffer_width + j] = vga16_color[color];
         }
     }
 
 }
-
-typedef struct {
-    bool on;
-    bool timeout;
-    int row;
-    int coulmn;
-} block_descriptor;
-
 
 void transform_90(int *x, int *y, int x_base, int y_base, u8 flip) {
     for (u8 i = 0; i < flip; i++) {
@@ -46,3 +39,69 @@ void transform_90(int *x, int *y, int x_base, int y_base, u8 flip) {
 
 }
 
+u8 global_textcolor = White;
+u8 background_color = Black;
+
+
+void draw_16color(int x, int y, u8 color) {
+    if (color > 15)
+        return;
+
+    framebuffer[y * framebuffer_width + x] = vga16_color[color];
+}
+
+
+void draw_char(char ch, int column, int row) {
+    if ((unsigned)column >= framebuffer_width / font_width ||
+        (unsigned)row >= framebuffer_height / font_height)
+        return;
+
+    const int x = column * font_width;
+    const int y = row * font_height;
+    const auto *glyph = font_data + (u8)ch * font_height;
+    for (int i = 0; i < font_height; ++i) {
+        for (int j = 0; j < font_width; ++j) {
+            const bool foreground = glyph[i] & (0x80u >> j);
+            draw_16color(x + j, y + i, foreground ? global_textcolor : background_color);
+        }
+    }
+}
+
+
+
+void print_unsigned(unsigned int x, int row, int coulmn) {
+    char buffer[10];   // enough for a 32-bit unsigned int
+    int i = 0;
+
+    do {
+        buffer[i++] = '0' + (x % 10);
+        x /= 10;
+    } while (x != 0);
+
+    while (i > 0) {
+        draw_char(buffer[--i], coulmn, row);
+        coulmn++;
+	}
+
+}
+
+
+
+
+void println(char *str, int row, int coulmn) {
+    while (*str != '\0') {
+        if (*str == '\n') {
+            row++;
+            str++;
+        } else {
+            draw_char(*str, coulmn, row);
+            coulmn++;
+            str++;
+        }
+    }
+}
+
+
+void set_global_color(u8 color) {
+    global_textcolor = color;
+}

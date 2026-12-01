@@ -14,6 +14,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 0, 0, 0, 1, 1, 1, 1}, // I piece
         Cyan,
+        0,
         'I'
     },
 
@@ -21,6 +22,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 1, 0, 0, 0, 1, 1, 1}, // J piece
         Blue,
+        0,
         'J'
     },
 
@@ -28,6 +30,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 0, 0, 1, 0, 1, 1, 1}, // L piece
         Brown,
+        0,
         'L'
     },
 
@@ -35,6 +38,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 1, 1, 0, 0, 1, 1, 0}, // O piece
         Yellow,
+        0,
         'O'
     },
 
@@ -42,6 +46,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 1, 1, 0, 1, 1, 0, 0}, // S piece
         Green,
+        0,
         'S'
     },
 
@@ -49,6 +54,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {0, 1, 0, 0, 1, 1, 1, 0}, // T piece
         Purple,
+        0,
         'T'
     },
 
@@ -56,6 +62,7 @@ tetromino_descriptor tetrominos[7] = {
     {
         {1, 1, 0, 0, 0, 1, 1, 0}, // Z piece
         Red,
+        0,
         'Z'
     },
 

@@ -477,7 +477,8 @@ usb_device_descriptor uhci_controller::identify_device(u8 port, TimerSource &tim
 
     u16 io_base = (u16)controller.io_base;
     const u32 low_speed_status =
-        (uhci_read_port(io_base, port - 1) & (1u << 8))
+        (port > ports_count ? ports[port - 1].downstream_speed == USB_SPEED_LOW :
+         (uhci_read_port(io_base, port - 1) & (1u << 8)) != 0)
             ? uhci::td::low_speed : 0;
     dma_ret alloc = allocate_dma(128);
     if (alloc.status != 0) {
@@ -712,9 +713,10 @@ usb_device uhci_controller::set_address(usb_device_descriptor &desc, TimerSource
 
     u16 io_base = (u16)controller.io_base;
     const u32 low_speed_status =
-        (uhci_read_port(io_base, port - 1) & (1u << 8))
+        (port > ports_count ? ports[port - 1].downstream_speed == USB_SPEED_LOW :
+         (uhci_read_port(io_base, port - 1) & (1u << 8)) != 0)
             ? uhci::td::low_speed : 0;
-    const bool low = (uhci_read_port(io_base, port - 1) &  (1u << 8)) != 0;
+    const bool low = low_speed_status != 0;
     device.speed = low ? USB_SPEED_LOW : USB_SPEED_FULL;
     dma_ret alloc = allocate_dma(size);
     if (alloc.status != 0) {
@@ -742,7 +744,7 @@ usb_device uhci_controller::set_address(usb_device_descriptor &desc, TimerSource
     uhci_td *status_td = (uhci_td *) ((u8 *)setup_td + sizeof(uhci_td));
     usb_setup_packet *setup = (usb_setup_packet *)((u8 *)status_td + sizeof(uhci_td));
 
-    u8 address = allocate_usb_address(ports, ports_count);  // allocate the usb address
+    u8 address = allocate_usb_address(ports, device_port_count());  // allocate the usb address
     if (!address) {
         free_dma(alloc.virtual_address);
         return device;
@@ -936,7 +938,8 @@ usb_device uhci_controller::set_address(usb_device_descriptor &desc, TimerSource
         uhci::td::active |
         uhci::td::error_count;
 
-    if (uhci_read_port(io_base, port - 1) & (1u << 8))
+    if (port > ports_count ? ports[port - 1].downstream_speed == USB_SPEED_LOW :
+         (uhci_read_port(io_base, port - 1) & (1u << 8)) != 0)
         common_status |= uhci::td::low_speed;
 
 
@@ -1124,7 +1127,8 @@ void *uhci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
         return nullptr;
     u16 io_base = (u16)controller.io_base;
     const u32 low_speed_status =
-        (uhci_read_port(io_base, port - 1) & (1u << 8))
+        (port > ports_count ? ports[port - 1].downstream_speed == USB_SPEED_LOW :
+         (uhci_read_port(io_base, port - 1) & (1u << 8)) != 0)
             ? uhci::td::low_speed : 0;
     u32 data_td_count = 0;
 
@@ -1336,6 +1340,10 @@ void *uhci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
     delete[] backup;
     
 
+    if ((packet.BmRequestType & 0x60) == 0x20 && recieved != length) {
+        free_dma(alloc.virtual_address);
+        return nullptr;
+    }
     if (length) {
         void *ptr0 = (void *)((u8 *)setup + 8);
         void *ptr1 = kmalloc(length);
@@ -1595,12 +1603,13 @@ usb_transfer_result uhci_controller::start_transfer(usb_async_request &async, u3
     u8 endpoint_index = (u8)(endpoint_address & 0x0000FF);
 
     if (controller.needs_reinit || (endpoint_address >> 24) || !ports ||
-        port_index >= ports_count) {
+        port_index >= (u32)device_port_count()) {
         transfer.status_code = FAILED;
         return transfer;
     }
 
-    if (!ports[port_index].connected) {
+    if (!ports[port_index].connected || (ports[port_index].root_port &&
+        !downstream_root_connected(ports[port_index]))) {
         printf("UHCI: error: invalid device port 0x%b not connected\n", ports[port_index].port_number);
         transfer.status_code = NOT_CONNECTED;
         return transfer; // return 1 for failure
@@ -1703,9 +1712,10 @@ void uhci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
     const u16 base = (u16)controller.io_base;
     const u8 port_index = (u8)(async.result.endpoint_handle >> 16);
     bool detached = false;
-    if (ports && port_index < ports_count) {
-        const u32 port_status = root_port_status(ports[port_index].port_number);
-        detached = !(port_status & UHCI_CCS) || ports[port_index].hotplug_pending;
+    if (ports && port_index < (u32)device_port_count()) {
+        const auto &port = ports[port_index];
+        detached = port.root_port ? !port.connected || !downstream_root_connected(port) :
+                   !(root_port_status(port.port_number) & UHCI_CCS) || port.hotplug_pending;
         if (detached) {
             ports[port_index].connected = false;
             ports[port_index].hotplug_pending = true;

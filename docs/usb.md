@@ -32,6 +32,30 @@ blocking bulk call, the wrapper also progresses the keyboard subscription.
 See [USB IRQ handling](../boot/kernel/drivers/usb/usb_irq.cpp) and
 [background service](../boot/kernel/drivers/usb/usb_background.cpp).
 
+## Downstream hubs
+
+Boot enumeration scans configured hubs after the root ports. It powers the
+downstream ports, waits for stable connections, resets connected devices,
+and uses the reported speed to configure each child. Hub ports are bounded
+by the controller's device handle capacity and the USB topology depth.
+UHCI and OHCI address full- and low-speed children directly. EHCI uses a
+high-speed hub's transaction translator for full-speed bulk and full- or
+low-speed interrupt IN. xHCI records the route, translator, and root port
+in the slot context.
+
+The power, status, and reset sequence follows the USB hub class requests
+used by [TinyUSB](https://github.com/hathach/tinyusb/blob/master/src/host/hub.c)
+and [Linux](https://github.com/torvalds/linux/blob/master/drivers/usb/core/hub.c).
+Linux also handles runtime hub change notifications, broader reset recovery,
+and additional controller quirks. The current downstream scan runs at boot.
+
+The QEMU concurrency probe can put a boot keyboard and a Bulk-Only SCSI
+disk behind two full-speed hubs with `--nested-hubs` on xHCI, OHCI, or UHCI.
+It checks drive initialization, a WRITE(10)/READ(10) round trip, and keyboard
+reports during patterned sector reads. Use `--hub-failure` to test direct
+devices while a hub class request stalls. QEMU's full-speed hub model leaves
+EHCI split transactions and SuperSpeed hubs to hardware verification.
+
 ## HID keyboard
 
 Use `read_key(true, false)` for nonblocking character input or

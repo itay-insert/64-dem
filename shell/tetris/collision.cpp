@@ -3,6 +3,7 @@
 #include "stdio.h"
 #include "pieces.hpp"
 #include "graphics.hpp"
+#include "fonts.hpp"
 
 extern block_descriptor blocks[8];
 
@@ -309,6 +310,7 @@ void TetrominoObject::DrawObj(void) {
                     }
 
                     object = nullptr;
+                    type->statistics++;
                     check_rows();
                     break;
                 } else {
@@ -341,6 +343,8 @@ static inline int random(void) {
 
 bool inside_loop = false;
 u8 row_count = 0;
+int score = 0;
+int level = 0;
 
 int Game(u8 *fps, u8 scancode) {
     if (object == nullptr) {
@@ -432,11 +436,61 @@ int Game(u8 *fps, u8 scancode) {
         }
     }
 
+    set_global_color(1);
+    for (int i = 0; i < framebuffer_height / font_height; i++) {
+        draw_char('*', 24, i);
+        draw_char('*', 38, i);
+    }
+
+    set_global_color(15);
+    println("TETRIS.ELF", 0, 0);
+    println("Alexey pajnto @1984", 1, 0);
+    println("Nintendo @1988", 2, 0);
+    println("OS ABI: 64-dem", 3, 0);
+    println("Port by: Itay Madem", 4, 0);
+
+
+    char *str = "STATISTICS:";
+    println(str, 5, 0);
+
+    println("I ", 6, 1);
+    print_unsigned((u32)tetrominos[0].statistics, 6, 3);
+
+    println("J ", 6, 5);
+    print_unsigned((u32)tetrominos[1].statistics, 6, 7);
+
+    println("L ", 6, 9);
+    print_unsigned((u32)tetrominos[2].statistics, 6, 11);
+
+    println("O ", 6, 13);
+    print_unsigned((u32)tetrominos[3].statistics, 6, 15);
+
+    println("S ", 6, 17);
+    print_unsigned((u32)tetrominos[4].statistics, 6, 19);
+
+    println("T ", 7, 1);
+    print_unsigned((u32)tetrominos[5].statistics, 7, 3);
+
+    println("Z ", 7, 5);
+    print_unsigned((u32)tetrominos[6].statistics, 7, 7);
+
+
+    char *str0 = "ROWS CLEARED:";
+    println(str0, 8, 2);
+    print_unsigned((u32)rows_cleared, 9, 2+get_size(str0)-3);
+    
+    char *str1 = "SCORE:";
+    println(str1, 10, 2);
+    print_unsigned((u32)score, 11, 2+get_size(str1)-3);
+    
+    println("?: Down drop Up flip", 12, 0);
+    println("LEFT left RIGHT right", 13, 0);
     
 
     if (row_cleared) {
         row_cleared = false;
         rows_cleared++;
+        score += 200;
         row_count++;
         if (row_count == 10) {
             ++(*fps);

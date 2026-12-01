@@ -619,7 +619,21 @@ bool unlink_async_qh(volatile ehci_op_regs_t* regs, ehci_async_link_state& state
             data_token = data_qtd->token;
         if ((qh->token & EHCI_QTD_ACTIVE) || (setup_qtd->token & EHCI_QTD_ACTIVE) ||
         (data_token & EHCI_QTD_ACTIVE) || (status_qtd->token & EHCI_QTD_ACTIVE)) {
-            printf("EHCI: qh or qtd still active\n");
+            // A stall can leave the rest of the control TD active. Quiesce
+            // the async schedule before unlinking that queue.
+            constexpr u32 async_enable = 1u << 5;
+            const u32 command = regs->command;
+            regs->command = command & ~async_enable;
+            for (unsigned attempt = 0; attempt < 100; ++attempt) {
+                if (!(regs->status & ASS)) {
+                    state.previous->horizontal_link = state.old_next;
+                    asm volatile("mfence" ::: "memory");
+                    state.linked = false;
+                    regs->command = command;
+                    return true;
+                }
+                wait_ms(timer, 1);
+            }
             return false;
         }
 
@@ -661,6 +675,38 @@ bool unlink_async_qh(volatile ehci_op_regs_t* regs, ehci_async_link_state& state
 }
 
 
+
+bool ehci_controller::route_hub_child(u8 port, u8 parent, u8 hub_port) {
+    auto &child = ports[port - 1];
+    const auto &hub = *ports[parent - 1].device;
+    if (child.downstream_speed == USB_SPEED_HIGH)
+        return true;
+
+    const auto &parent_port = ports[parent - 1];
+    child.translator_address = hub.speed == USB_SPEED_HIGH ?
+        hub.address : parent_port.translator_address;
+    child.translator_port = hub.speed == USB_SPEED_HIGH ?
+        hub_port : parent_port.translator_port;
+    return child.translator_address && child.translator_port && child.translator_port <= 127;
+}
+
+// A split transaction targets the high-speed hub and the first port
+// below its translator, even if the device is behind another full-speed hub.
+static u32 ehci_device_speed(const usb_port_descriptor &port) {
+    if (port.downstream_speed == USB_SPEED_LOW) return 1u << 12;
+    if (port.downstream_speed == USB_SPEED_FULL) return 0;
+    return 2u << 12;
+}
+
+static u32 ehci_control_route(const usb_port_descriptor &port) {
+    return ehci_device_speed(port) |
+           (port.translator_address ? (1u << 27) : (4u << 28));
+}
+
+static u32 ehci_translator(const usb_port_descriptor &port) {
+    return ((u32)port.translator_address << 16) |
+           ((u32)port.translator_port << 23);
+}
 
 usb_device_descriptor ehci_controller::identify_device(u8 port, TimerSource &timer) {
     usb_device_descriptor device_descriptor = {0};
@@ -722,14 +768,10 @@ usb_device_descriptor ehci_controller::identify_device(u8 port, TimerSource &tim
 
     qh->horizontal_link = 1; // terminate_link
 
-    qh->endpoint_characteristics =
-    (0u << 0)  |  // Device address 0
-    (0u << 8)  |  // Endpoint number 0
-    (2u << 12) | // High-speed
-    (1u << 14) |  // Head of reclamation list (not required for this transfer)
-    (64u << 16);  // Maximum packet size: 64 bytes
-
-    qh->endpoint_capabilities = 0;
+    const auto &device_port = ports[port - 1];
+    qh->endpoint_characteristics = ehci_control_route(device_port) |
+        (1u << 14) | ((device_port.translator_address ? 8u : 64u) << 16);
+    qh->endpoint_capabilities = (1u << 30) | ehci_translator(device_port);
 
     qh->current_qtd = 0;
     qh->alternate_next_qtd = 1;
@@ -887,8 +929,12 @@ static inline u8 allocate_usb_address(usb_port_descriptor *ports, int count) {
 
 usb_device ehci_controller::set_address(usb_device_descriptor &desc, TimerSource &timer, u8 port) {
     usb_device device = {0};
-    if (desc.bLength != 18 || desc.bDescriptorType != 1 ||
-        desc.bMaxPacketSize0 != 64)
+    const auto &device_port = ports[port - 1];
+    const u8 mps = desc.bMaxPacketSize0;
+    const bool valid_mps = !device_port.translator_address ? mps == 64 :
+        device_port.downstream_speed == USB_SPEED_LOW ? mps == 8 :
+        mps == 8 || mps == 16 || mps == 32 || mps == 64;
+    if (desc.bLength != 18 || desc.bDescriptorType != 1 || !valid_mps)
         return device;
     REQUESTED_BYTES = 18;
 
@@ -923,7 +969,7 @@ usb_device ehci_controller::set_address(usb_device_descriptor &desc, TimerSource
     usb_setup_packet *setup = (usb_setup_packet *)((u8 *)status_qtd + sizeof(ehci_qtd));
 
 
-    u8 address = allocate_usb_address(ports, ports_count);
+    u8 address = allocate_usb_address(ports, device_port_count());
     if (!address) {
         free_dma(alloc.virtual_address);
         return device;
@@ -941,15 +987,14 @@ usb_device ehci_controller::set_address(usb_device_descriptor &desc, TimerSource
     *qh = {};
 
     qh->endpoint_characteristics =
-        EHCI_QH_NAK_RELOAD(4) |
+        ehci_control_route(device_port) |
         EHCI_QH_ADDRESS(0) |
         EHCI_QH_ENDPOINT(0) |
-        EHCI_QH_HIGH_SPEED |
         EHCI_QH_DTC |
-        EHCI_QH_MAX_PACKET(64);
+        EHCI_QH_MAX_PACKET(mps);
 
 
-    qh->endpoint_capabilities = 0;
+    qh->endpoint_capabilities = (1u << 30) | ehci_translator(device_port);
 
     qh->current_qtd = 0;
     
@@ -1092,14 +1137,13 @@ usb_device ehci_controller::set_address(usb_device_descriptor &desc, TimerSource
     *qh = {};
 
     qh->endpoint_characteristics =
-        EHCI_QH_NAK_RELOAD(4) |
+        ehci_control_route(device_port) |
         EHCI_QH_ADDRESS(address) |
         EHCI_QH_ENDPOINT(0) |
-        EHCI_QH_HIGH_SPEED |
         EHCI_QH_DTC |
         EHCI_QH_MAX_PACKET(desc.bMaxPacketSize0);
 
-    qh->endpoint_capabilities = 0;
+    qh->endpoint_capabilities = (1u << 30) | ehci_translator(device_port);
     qh->alternate_next_qtd = EHCI_LINK_TERMINATE;
     qh->next_qtd = setup_qtd_phys;
 
@@ -1206,7 +1250,8 @@ usb_device ehci_controller::set_address(usb_device_descriptor &desc, TimerSource
 
     device.descriptor = desc;
     device.discovered = valid_descriptor;
-    device.speed = USB_SPEED_HIGH;
+    device.speed = device_port.translator_address ?
+        device_port.downstream_speed : USB_SPEED_HIGH;
     free_dma(alloc.virtual_address);
     return device;
 }
@@ -1351,14 +1396,14 @@ void *ehci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
 
     *qh = {};
 
+    const auto &device_port = ports[port - 1];
     qh->endpoint_characteristics =
-        EHCI_QH_RL(4) |
+        ehci_control_route(device_port) |
         EHCI_QH_ADDR(address) |
         EHCI_QH_EP(0) |
-        EHCI_QH_SPEED(EHCI_SPEED_HIGH) |
         EHCI_QH_DTC |
         EHCI_QH_MPS(maxpacketsize);
-    qh->endpoint_capabilities = 0;
+    qh->endpoint_capabilities = (1u << 30) | ehci_translator(device_port);
     qh->current_qtd = 0;
     qh->next_qtd = setup_td_phys;
     qh->alternate_next_qtd = EHCI_LINK_TERMINATE;
@@ -1405,6 +1450,10 @@ void *ehci_controller::usb_send_packet(usb_setup_packet packet, u32 maxpacketsiz
 
     wait_ms(timer, 2);
 
+    if ((packet.BmRequestType & 0x60) == 0x20 && recieved != length) {
+        free_dma(alloc.virtual_address);
+        return nullptr;
+    }
     if (length) {
         void *ptr0 = (void *)((u8 *)setup + 8);
         void *ptr1 = kmalloc(length);
@@ -1780,12 +1829,13 @@ usb_transfer_result ehci_controller::start_transfer(usb_async_request &async, u3
     u8 interface_index = (u8)((endpoint_address & 0x00FF00) >> 8);
     u8 endpoint_index = (u8)(endpoint_address & 0x0000FF);
 
-    if ((endpoint_address >> 24) || !ports || port_index >= ports_count) {
+    if ((endpoint_address >> 24) || !ports || port_index >= (u32)device_port_count()) {
         transfer.status_code = FAILED;
         return transfer;
     }
 
-    if (!ports[port_index].connected) {
+    if (!ports[port_index].connected || (ports[port_index].root_port &&
+        !downstream_root_connected(ports[port_index]))) {
         printf("EHCI: error: invalid device port 0x%b not connected\n", ports[port_index].port_number);
         transfer.status_code = NOT_CONNECTED;
         return transfer; // return 1 for failure
@@ -1819,10 +1869,17 @@ usb_transfer_result ehci_controller::start_transfer(usb_async_request &async, u3
 
     ehci_endpoint_state &ep = state->interfaces[interface_index].endpoints[endpoint_index];
 
-    if (controller.needs_reinit || ep.scheduled || ep.speed != USB_SPEED_HIGH || !ep.qh ||
+    const bool split = ports[port_index].translator_address != 0;
+    const bool supported_speed = ep.speed == USB_SPEED_HIGH ||
+        (split && (ep.transfer_type == 3 ? (ep.endpoint_address & IN) != 0 :
+                   ep.speed == USB_SPEED_FULL));
+    const auto plan = split ? usb_periodic::split_interrupt_in_plan(ep.interval) :
+        usb_periodic::high_speed_plan(ep.interval);
+    if (controller.needs_reinit || ep.scheduled || !supported_speed || !ep.qh ||
         !ep.data_qtd || !ep.dummy_qtd || !ep.buffer ||
         ep.max_packet_size == 0 ||
-        ep.max_packet_size > (ep.transfer_type == 3 ? 1024 : 512) ||
+        ep.max_packet_size > (ep.speed == USB_SPEED_LOW ? 8 : ep.speed == USB_SPEED_FULL ? 64 :
+                              ep.transfer_type == 3 ? 1024 : 512) ||
         !(ep.endpoint_address & 0x0fu)) {
         transfer.status_code = FAILED;
         return transfer;
@@ -1838,10 +1895,8 @@ usb_transfer_result ehci_controller::start_transfer(usb_async_request &async, u3
         return transfer;
     }
 
-    // Split transactions and high-bandwidth endpoints are not supported.
     if ((ep.transfer_type != 2 && ep.transfer_type != 3) ||
-        (ep.transfer_type == 3 && (ep.mult ||
-         !usb_periodic::high_speed_plan(ep.interval).frames))) {
+        (ep.transfer_type == 3 && (ep.mult || !plan.frames))) {
         transfer.status_code = FAILED;
         return transfer;
     }
@@ -1868,10 +1923,10 @@ usb_transfer_result ehci_controller::start_transfer(usb_async_request &async, u3
     ep.qh->endpoint_characteristics =
         ((u32)ep.device_address & 0x7fu) |
         ((u32)(ep.endpoint_address & 0x0fu) << 8) |
-        (2u << 12) | // EHCI high-speed encoding; not usb_speed's value.
+        ehci_device_speed(ports[port_index]) |
         ((u32)ep.max_packet_size << 16);
-    ep.qh->endpoint_capabilities = (1u << 30) |
-        (ep.transfer_type == 3 ? usb_periodic::high_speed_plan(ep.interval).smask : 0);
+    ep.qh->endpoint_capabilities = (1u << 30) | ehci_translator(ports[port_index]) |
+        (ep.transfer_type == 3 ? plan.smask | ((u32)plan.cmask << 8) : 0);
     ep.qh->alternate_next_qtd = 1;
     ep.qh->token = toggle;
 
@@ -1916,9 +1971,10 @@ void ehci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
     auto &ep = *(ehci_endpoint_state *)async.endpoint;
     const u8 port_index = (u8)(async.result.endpoint_handle >> 16);
     bool detached = false;
-    if (ports && port_index < ports_count) {
-        const u32 port_status = root_port_status(ports[port_index].port_number);
-        detached = !(port_status & CCS) || ports[port_index].hotplug_pending;
+    if (ports && port_index < (u32)device_port_count()) {
+        const auto &port = ports[port_index];
+        detached = port.root_port ? !port.connected || !downstream_root_connected(port) :
+                   !(root_port_status(port.port_number) & CCS) || port.hotplug_pending;
         if (detached) {
             ports[port_index].connected = false;
             ports[port_index].hotplug_pending = true;
@@ -1953,7 +2009,9 @@ void ehci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
             return;
         }
         if (periodic) {
-            const auto plan = usb_periodic::high_speed_plan(ep.interval);
+            const auto plan = ep.speed == USB_SPEED_HIGH ?
+                usb_periodic::high_speed_plan(ep.interval) :
+                usb_periodic::split_interrupt_in_plan(ep.interval);
             ep.qh->horizontal_link = 1;
             if (!usb_periodic::install(Frame_list, 1024, plan.frames, 1, ep.qh_phys | 2u)) {
                 fail(LINK_ERROR);

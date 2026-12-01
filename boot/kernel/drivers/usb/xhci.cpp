@@ -731,13 +731,23 @@ int xhci_controller::enumrate_ports() {
     u64 op_base = controller.io_base + (u64)cap_regs->caplength; // calculate op_base from io_base + cap_length
     u8 xhci_port_count = (u8)((cap_regs->hcsparams1 >> 24) & 0xFF);
 
-    ports = new usb_port_descriptor[xhci_port_count]; // allocate the port descriptors
-    slots = new usb_slot[xhci_port_count];
+    // The high byte of an endpoint handle identifies a device port.
+    // Keep root ports at their original indices and reserve the rest for hubs.
+    device_port_capacity = 255;
+    ports = new usb_port_descriptor[device_port_capacity]{};
+    slots = new usb_slot[device_port_capacity];
+    if (!ports || !slots) {
+        delete[] ports;
+        delete[] slots;
+        device_port_capacity = xhci_port_count;
+        ports = new usb_port_descriptor[device_port_capacity]{};
+        slots = new usb_slot[device_port_capacity];
+    }
 
     if (ports == nullptr || slots == nullptr) // return -1 for allocation failure
         return -1;
 
-    memset(slots, 0, sizeof(usb_slot) * xhci_port_count);
+    memset(slots, 0, sizeof(usb_slot) * device_port_capacity);
 
 
     for (u8 port = 0; port < xhci_port_count; port++) {
@@ -811,6 +821,7 @@ void xhci_controller::scan_ports(TimerSource &timer) {
         printf("xHCI: no root-port devices detected after boot scan (%d ports)\n",
                ports_count);
     delete[] attempted;
+    scan_hubs(timer, device_port_capacity);
 }
 
 
@@ -831,7 +842,7 @@ void xhci_controller::acknowledge_port_change(u8 port, u32 status) {
 }
 
 bool xhci_controller::retire_port(u8 port, TimerSource &timer) {
-    if (!slots || !port || port > ports_count) return false;
+    if (!slots || !port || port > device_port_count()) return false;
     usb_slot &slot = slots[port - 1];
     if (!slot.slot_id) return true;
     if (!disable_device_slot(slot.slot_id, timer)) return false;
@@ -841,13 +852,26 @@ bool xhci_controller::retire_port(u8 port, TimerSource &timer) {
         if (ring.packet_dma.virtual_address) free_dma(ring.packet_dma.virtual_address);
         if (ring.dma.virtual_address) free_dma(ring.dma.virtual_address);
     }
+    if (slot.failed_control_buffer.virtual_address)
+        free_dma(slot.failed_control_buffer.virtual_address);
     if (slot.EP0.virtual_address) free_dma(slot.EP0.virtual_address);
     if (slot.output_context.virtual_address) free_dma(slot.output_context.virtual_address);
     slot = {};
     return true;
 }
 
+u8 xhci_controller::device_root_port(u8 port) const {
+    return port <= ports_count ? port : hub_routes[port - 1].root_port;
+}
+
+bool xhci_controller::optional_device(u8 port) const {
+    return port > ports_count || slots[port - 1].hub;
+}
+
 int xhci_controller::reset_port(u8 port, TimerSource &timer) {
+    // The hub class driver resets downstream ports before calling get_device.
+    if (port > ports_count && port <= device_port_count())
+        return RESET_SUCCESS;
     if (port < 1 || port > ports_count)
         return INVALID_PORT;
 
@@ -1100,16 +1124,8 @@ bool xhci_controller::disable_device_slot(u8 slot_id, TimerSource &timer) {
 #define EP0_LINK 255
 
 
-static bool get_initial_mps(u64 op, u8 port, u8 protocol_major,
+static bool get_initial_mps(u8 speed_id, u8 port, u8 protocol_major,
                             u16 &initial_mps) {
-    u64 portsc_offset = 0x400 + ((port - 1) * XHCI_PORTSC_STRIDE);
-
-    volatile u32 *port_reg = (volatile u32 *)((u8 *)op + portsc_offset);
-
-    u32 status = *port_reg;
-
-    u8 speed_id = (status >> 10) & 0xF;
-
     initial_mps = 0;
 
     // The port's speed ID is a protocol-defined PSI value. USB3 controllers
@@ -1200,9 +1216,61 @@ static u8 speed_id = 0;
 
 static u64 context_size = 0;
 
+bool xhci_controller::configure_hub(u8 port, u8 port_count, u8 think_time,
+                                    TimerSource &timer) {
+    const auto &slot = slots[port - 1];
+    const auto *cap = (volatile xhci_cap_regs *)controller.io_base;
+    const u32 context_bytes = (cap->hccparams1 & CSZ) ? 64u : 32u;
+    dma_ret input = {};
+    if (!xhci_dma_alloc(&input, context_bytes * 33, addr64)) return false;
+    auto *control = (u32 *)input.virtual_address;
+    auto *hub = (u32 *)(input.virtual_address + context_bytes);
+    memcpy(hub, (const void *)slot.output_context_virtual, context_bytes);
+    control[1] = 1; // Add Slot Context.
+    hub[0] |= 1u << 26; // Hub. Alternate setting zero uses a single TT.
+    hub[1] = (hub[1] & 0x00ffffffu) | ((u32)port_count << 24);
+    if (ports[port - 1].device->speed == USB_SPEED_HIGH)
+        hub[2] = (hub[2] & ~(3u << 16)) | ((u32)think_time << 16);
+    hub[3] = 0; // Slot state and device address are output fields.
+
+    XhciTrb command = {(u32)input.physical_address, (u32)(input.physical_address >> 32),
+                       0, TRB_TYPE(12) | ((u32)slot.slot_id << 24)};
+    XhciTrb completion = {};
+    if (!wait_command(timer, submit_command(command), &completion, 500))
+        return false; // The controller may still own the input context.
+    free_dma(input.virtual_address);
+    return (completion.d2 >> 24) == 1;
+}
+
+bool xhci_controller::route_hub_child(u8 port, u8 parent, u8 hub_port) {
+    const auto &child = ports[port - 1];
+    const auto &parent_slot = slots[parent - 1];
+    const auto &parent_route = hub_routes[parent - 1];
+    auto &route = hub_routes[port - 1];
+    route.root_port = child.root_port;
+    route.depth = child.hub_depth;
+    route.route = parent_route.route |
+                  ((u32)(hub_port > 15 ? 15 : hub_port) << (4 * (route.depth - 1)));
+    route.translator = 0;
+    switch (child.downstream_speed) {
+    case USB_SPEED_SUPER: route.speed = parent_slot.speed_id; break;
+    case USB_SPEED_HIGH: route.speed = 3; break;
+    case USB_SPEED_FULL: route.speed = 1; break;
+    case USB_SPEED_LOW: route.speed = 2; break;
+    default: return false;
+    }
+    if (route.speed == 1 || route.speed == 2) {
+        route.translator = ports[parent - 1].device->speed == USB_SPEED_HIGH ?
+            (u16)(parent_slot.slot_id | ((u16)hub_port << 8)) : parent_route.translator;
+    }
+    return true;
+}
+
 usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &timer) {
     usb_device_descriptor device_descriptor = {0};
-    u8 slot_id = enable_device_slot(port, timer);
+    const u8 root_port = device_root_port(port);
+    const HubRoute &topology = hub_routes[port - 1];
+    u8 slot_id = enable_device_slot(root_port, timer);
     if (slot_id == 0)
         return device_descriptor;
         
@@ -1219,8 +1287,9 @@ usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &tim
     initial_mps = 0;
 
     u8 protocol_major = 0;
-    read_protocol_slot_type(port, &protocol_major);
-    if (!get_initial_mps(op_base, port, protocol_major, initial_mps)) {
+    read_protocol_slot_type(root_port, &protocol_major);
+    speed_id = topology.depth ? topology.speed : get_port_speed_id(op_base, root_port);
+    if (!get_initial_mps(speed_id, port, protocol_major, initial_mps)) {
         printf("xHCI: failed to get initial_mps from port 0x%b\n", port);
         if (!disable_device_slot(slot_id, timer)) {
             printf("xHCI: failed to disable slot_id 0x%b\n", slot_id);
@@ -1321,14 +1390,12 @@ usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &tim
     u32 *slot = (u32 *)(input_context.virtual_address + context_size);
 
 
-    speed_id = get_port_speed_id(op_base, port);
-
-
-    slot[0] = ((u32)speed_id << 20) | (1u << 27);
+    slot[0] = topology.route | ((u32)speed_id << 20) | (1u << 27);
     // Speed = bits 23:20
     // Context Entries = 1, bits 31:27
 
-    slot[1] = ((u32)port << 16);
+    slot[1] = ((u32)root_port << 16);
+    slot[2] = topology.translator;
     // Root Hub Port Number = bits 23:16
 
     dcbaa[slot_id] = output_device_context.physical_address;
@@ -1600,6 +1667,13 @@ usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &tim
 
     if (desc->bDescriptorType != 1 || desc->bLength != 18) {
         printf("xHCI: invalid device descriptor from port 0x%b\n", port);
+        free_dma(desc_dma->virtual_address);
+        free_dma(input_context.virtual_address);
+        if (disable_device_slot(slot_id, timer)) {
+            dcbaa[slot_id] = 0;
+            free_dma(output_device_context.virtual_address);
+            free_dma(alloc_ptr->virtual_address);
+        }
         return device_descriptor;
     }
 
@@ -1609,6 +1683,7 @@ usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &tim
     free_dma(desc_dma->virtual_address);
     free_dma(input_context.virtual_address);
 
+    slots[port-1].hub = device_descriptor.bDeviceClass == 9;
     slots[port-1].port = port;
     slots[port-1].slot_id = slot_id;
     slots[port-1].address = usb_address;
@@ -1631,7 +1706,7 @@ usb_device_descriptor xhci_controller::identify_device(u8 port, TimerSource &tim
 
 usb_device xhci_controller::set_address(usb_device_descriptor &desc, TimerSource &timer, u8 port) {
     usb_device device = {};
-    if (!slots || port == 0 || port > ports_count)
+    if (!slots || port == 0 || port > device_port_count())
         return device;
 
     usb_slot &slot = slots[port - 1];
@@ -1641,6 +1716,9 @@ usb_device xhci_controller::set_address(usb_device_descriptor &desc, TimerSource
 
     // Address Device (BSR=0) already assigned the USB address in identify_device.
     device.address = slot.address;
+    device.speed = slot.superspeed ? USB_SPEED_SUPER :
+        slot.speed_id == 3 ? USB_SPEED_HIGH :
+        slot.speed_id == 2 ? USB_SPEED_LOW : USB_SPEED_FULL;
     u16 actual_mps = desc.bMaxPacketSize0;
     if (slot.superspeed) {
         if (actual_mps != 9)
@@ -1676,7 +1754,8 @@ usb_device xhci_controller::set_address(usb_device_descriptor &desc, TimerSource
         XhciTrb completion = {};
         if (!wait_command(timer, command_phys, &completion, 500)) {
             printf("xHCI: EP0 Evaluate Context timed out\n");
-            controller.needs_reinit = true;
+            if (!optional_device(port))
+                controller.needs_reinit = true;
             // The controller might still read the input context after a timeout.
             return device;
         }
@@ -1712,12 +1791,12 @@ void *xhci_controller::usb_send_packet(usb_setup_packet packet,
     if (!prepare_control(timer)) return nullptr;
 
     if (controller.needs_reinit || !slots || !doorbells || !dcbaa ||
-        port == 0 || port > ports_count || length != packet.wLength ||
+        port == 0 || port > device_port_count() || length != packet.wLength ||
         length > 4096)
         return nullptr;
 
     usb_slot &slot = slots[port - 1];
-    if (slot.slot_id == 0 || slot.address != address ||
+    if (slot.unavailable || slot.slot_id == 0 || slot.address != address ||
         !slot.EP0_virtual || !slot.output_context_virtual ||
         dcbaa[slot.slot_id] != slot.output_context_physical ||
         maxpacketsize != slot.ep0_mps)
@@ -1816,7 +1895,12 @@ void *xhci_controller::usb_send_packet(usb_setup_packet packet,
 
     if (!completed) {
         printf("xHCI: EP0 control transfer timed out on port 0x%b\n", port);
-        controller.needs_reinit = true;
+        if (optional_device(port)) {
+            slot.unavailable = true;
+            slot.failed_control_buffer = data_dma;
+        } else {
+            controller.needs_reinit = true;
+        }
         // Keep data_dma alive: the controller may still DMA into it.
         return nullptr;
     }
@@ -1833,7 +1917,12 @@ void *xhci_controller::usb_send_packet(usb_setup_packet packet,
     const u8 completion_code = completion.d2 >> 24;
     if (completion_code != 1 && completion_code != 13) {
         printf("xHCI: EP0 control transfer failed, code=%u\n", completion_code);
-        controller.needs_reinit = true;
+        if (optional_device(port)) {
+            slot.unavailable = true;
+            slot.failed_control_buffer = data_dma;
+        } else {
+            controller.needs_reinit = true;
+        }
         // An error can stop an earlier TRB before the status stage; keep the
         // DMA buffer until the controller is reset or the slot is disabled.
         return nullptr;
@@ -1866,7 +1955,7 @@ usb_transfer_result xhci_controller::start_transfer(
     const u32 interface_index = (handle >> 8) & 0xffu;
     const u32 endpoint_index = handle & 0xffu;
     if ((handle >> 24) || controller.needs_reinit || !ports || !slots ||
-        !dcbaa || !doorbells || port_index >= (u32)ports_count)
+        !dcbaa || !doorbells || port_index >= (u32)device_port_count())
         return result;
     usb_port_descriptor &port = ports[port_index];
     if (port.hotplug_pending) {
@@ -1899,12 +1988,13 @@ usb_transfer_result xhci_controller::start_transfer(
         result.status_code = INVALID_LENGTH;
         return result;
     }
-    if (!port.port_number || port.port_number > ports_count)
+    if (!port.port_number || port.port_number > device_port_count())
         return result;
     // The port descriptor is a boot-time snapshot. A device may disappear
     // after enumeration while its slot and endpoint contexts still exist.
-    const u32 port_status = *(volatile u32 *)port_to_address(port.port_number);
-    if (!(port_status & CCS)) {
+    const u32 port_status = *(volatile u32 *)port_to_address(device_root_port(port.port_number));
+    if (!(port_status & CCS) || (port.root_port && !downstream_root_connected(port)) ||
+        ports[device_root_port(port.port_number) - 1].hotplug_pending) {
         port.port_status = port_status;
         port.connected = false;
         result.status_code = NOT_CONNECTED;
@@ -1915,7 +2005,7 @@ usb_transfer_result xhci_controller::start_transfer(
     xhci_endpoint_ring &endpoint_ring = slot.endpoint_rings[dci];
     const u32 expected_type = endpoint.transfer_type == 2
         ? (in ? 6u : 2u) : (in ? 7u : 3u);
-    if (!slot.slot_id || slot.address != device->address ||
+    if (slot.unavailable || !slot.slot_id || slot.address != device->address ||
         dcbaa[slot.slot_id] != slot.output_context_physical ||
         !endpoint_ring.configured || !endpoint_ring.dma.virtual_address ||
         endpoint_ring.endpoint_type != expected_type ||
@@ -1969,11 +2059,13 @@ usb_transfer_result xhci_controller::start_transfer(
 void xhci_controller::advance_transfer(usb_async_request &async, TimerSource &timer) {
     xhci_process_events();
     const u32 port_index = (async.result.endpoint_handle >> 16) & 0xffu;
-    if (ports && port_index < (u32)ports_count) {
+    if (ports && port_index < (u32)device_port_count()) {
         usb_port_descriptor &port = ports[port_index];
-        if (port.port_number && port.port_number <= ports_count) {
-            const u32 port_status = *(volatile u32 *)port_to_address(port.port_number);
-            if (!(port_status & CCS) || port.hotplug_pending) {
+        if (port.port_number && port.port_number <= device_port_count()) {
+            const u32 port_status = *(volatile u32 *)port_to_address(device_root_port(port.port_number));
+            if (!(port_status & CCS) || port.hotplug_pending ||
+                (port.root_port && (!port.connected || !downstream_root_connected(port))) ||
+                ports[device_root_port(port.port_number) - 1].hotplug_pending) {
                 port.port_status = port_status;
                 port.connected = false;
                 async.result.hardware_status = async.event_received ? async.event[2] : 0;
@@ -1990,7 +2082,10 @@ void xhci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
             // reject further operations rather than reusing an owned TRB.
             const int status = async.cancel ? TRANSFER_CANCELLED :
                 (transfer_expired(async, timer) ? TIMEOUT : FAILED);
-            controller.needs_reinit = true;
+            if (port_index < (u32)device_port_count() && port_index >= (u32)ports_count)
+                slots[port_index].unavailable = true;
+            else
+                controller.needs_reinit = true;
             transfer_complete(async, status);
         }
         return;
@@ -2006,9 +2101,9 @@ void xhci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
         u32 port_status = 0;
         u32 endpoint_state = 0xff; // 1 running, 2 halted, 3 stopped, 4 error.
         const u32 port_index = (async.result.endpoint_handle >> 16) & 0xffu;
-        if (ports && slots && port_index < (u32)ports_count) {
+        if (ports && slots && port_index < (u32)device_port_count()) {
             port_number = ports[port_index].port_number;
-            if (port_number && port_number <= (u32)ports_count) {
+            if (port_number && port_number <= (u32)device_port_count()) {
                 const auto *cap = (volatile xhci_cap_regs *)controller.io_base;
                 const u32 context_bytes = (cap->hccparams1 & CSZ) ? 64u : 32u;
                 const usb_slot &slot = slots[port_number - 1];
@@ -2019,7 +2114,7 @@ void xhci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
                 }
                 auto *op = (volatile xhci_op_regs *)(controller.io_base + cap->caplength);
                 auto *portsc = (volatile u32 *)((u8 *)op + 0x400 +
-                                                (port_number - 1) * 0x10);
+                                                (device_root_port(port_number) - 1) * 0x10);
                 port_status = *portsc;
             }
         }
@@ -2096,13 +2191,20 @@ void xhci_controller::advance_transfer(usb_async_request &async, TimerSource &ti
                    code, (u32)async.xhci_retries,
                    (u32)endpoint_ring.consecutive_errors, reset_code, dequeue_code);
         if (recovery_command_failed || code != XHCI_USB_TRANSACTION_ERROR ||
-            endpoint_ring.endpoint_type != 7)
-            controller.needs_reinit = true;
+            endpoint_ring.endpoint_type != 7) {
+            if (port_index < (u32)device_port_count() && port_index >= (u32)ports_count)
+                slots[port_index].unavailable = true;
+            else
+                controller.needs_reinit = true;
+        }
         transfer_complete(async, FAILED);
         return;
     }
     if (residual > async.length) {
-        controller.needs_reinit = true;
+        if (port_index < (u32)device_port_count() && port_index >= (u32)ports_count)
+            slots[port_index].unavailable = true;
+        else
+            controller.needs_reinit = true;
         transfer_complete(async, INVALID_LENGTH);
         return;
     }
@@ -2119,7 +2221,7 @@ int xhci_controller::configure_endpoints(usb_device device, u16 bConfigurationVa
                                          u32 maxpacketsize, u8 address,
                                          TimerSource &timer) {
     if (controller.needs_reinit || !slots || !dcbaa ||
-        device.port_number == 0 || device.port_number > ports_count ||
+        device.port_number == 0 || device.port_number > device_port_count() ||
         !device.interfaces || bConfigurationValue == 0 ||
         bConfigurationValue != device.config.bConfigurationValue ||
         address != device.address)
@@ -2270,7 +2372,8 @@ int xhci_controller::configure_endpoints(usb_device device, u16 bConfigurationVa
     XhciTrb completion = {};
     if (!wait_command(timer, command_phys, &completion, 500)) {
         printf("xHCI: Configure Endpoint timed out for slot %u\n", slot.slot_id);
-        controller.needs_reinit = true;
+        if (!optional_device(device.port_number))
+            controller.needs_reinit = true;
         // The controller may still read the input context or transfer rings.
         return 1;
     }

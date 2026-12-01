@@ -15,7 +15,7 @@ BOOTLOADER=""
 
 usage() {
     printf 'Usage: %s [--no-run] [--no-build] [-no-gcc] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
-    printf '  -no-gcc, --no-gcc   Omit GCC and GNU Binutils source trees from the image\n'
+    printf '  -no-gcc, --no-gcc   Copy shell/ without gcc/ and binutils-gdb/\n'
 }
 
 EXTRA_QEMU_ARGS=()
@@ -96,14 +96,15 @@ if [[ "$BUILD" == true ]]; then
 fi
 
 BOOTLOADER="${BOOTLOADER:-$ROOT_DIR/EFI/boot/BOOTX64.efi}"
-BOOT_FILES=("$ROOT_DIR"/boot/{stage2.bin,stage3.bin,stage4.elf,kernel.elf})
-for required_file in "${BOOT_FILES[@]}" "$ROOT_DIR/shell/cmd.elf" "$ROOT_DIR/shell/sign.bin"; do
+for required_file in "$ROOT_DIR/shell/cmd.elf" "$ROOT_DIR/shell/sign.bin"; do
     [[ -r "$required_file" ]] || { echo "error: missing $required_file; run without --no-build first" >&2; exit 1; }
 done
 if [[ ! -r "$BOOTLOADER" ]]; then
     echo "error: bootloader is not readable: $BOOTLOADER" >&2
     exit 1
 fi
+source "$ROOT_DIR/include/stage-boot.sh"
+stage_boot_files "$ROOT_DIR" "$BUILD_DIR" "$BOOTLOADER"
 
 echo "Assembling BIOS boot sector..."
 nasm -f bin "$ROOT_DIR/boot/bios/boot.asm" -o "$BUILD_DIR/boot.bin"
@@ -135,16 +136,13 @@ echo "Formatting the partition as FAT32..."
 mkfs.fat -F 32 --offset "$PARTITION_START" -n 64DEM "$IMAGE" "$FAT_SIZE_KIB"
 
 echo "Copying boot, EFI, and shell directories..."
-cp -R -- "$ROOT_DIR"/{boot,EFI} "$BUILD_DIR/"
+SHELL_SOURCE="$ROOT_DIR/shell"
 if [[ "$OMIT_TOOLCHAIN" == true ]]; then
     source "$ROOT_DIR/include/stage-shell.sh"
-    stage_shell_without_toolchain "$ROOT_DIR/shell" "$BUILD_DIR/shell"
-else
-    cp -R -- "$ROOT_DIR/shell" "$BUILD_DIR/"
+    stage_shell_without_toolchain "$SHELL_SOURCE" "$BUILD_DIR/shell"
+    SHELL_SOURCE="$BUILD_DIR/shell"
 fi
-mkdir -p "$BUILD_DIR/EFI/boot"
-cp -- "$BOOTLOADER" "$BUILD_DIR/EFI/boot/BOOTX64.efi"
-mcopy -i "$IMAGE@@$PARTITION_OFFSET" -s "$BUILD_DIR/boot" "$BUILD_DIR/EFI" "$BUILD_DIR/shell" ::/
+mcopy -i "$IMAGE@@$PARTITION_OFFSET" -s "$BUILD_DIR/boot" "$BUILD_DIR/EFI" "$SHELL_SOURCE" ::/
 
 echo "BIOS image ready: $IMAGE"
 

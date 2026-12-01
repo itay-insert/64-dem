@@ -171,7 +171,7 @@ bool usb_controller::usb_register_interrupt(u32 handle, u32 length,
     const u32 port = (handle >> 16) & 0xff;
     const u32 iface = (handle >> 8) & 0xff;
     const u32 ep = handle & 0xff;
-    if ((handle >> 24) || !ports || port >= (u32)ports_count ||
+    if ((handle >> 24) || !ports || port >= (u32)device_port_count() ||
         !ports[port].connected || !ports[port].device)
         return false;
     const usb_device &device = *ports[port].device;

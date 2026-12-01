@@ -128,7 +128,7 @@ static u32 ums_packet_size(const usb_mass_storage *drive, u32 handle, bool in) {
     u32 port_index = (handle >> 16) & 0xFF;
     u32 interface_index = (handle >> 8) & 0xFF;
     u32 endpoint_index = handle & 0xFF;
-    if (port_index >= (u32)drive->controller->ports_count)
+    if (port_index >= (u32)drive->controller->device_port_count())
         return 0;
 
     const usb_port_descriptor &port = drive->controller->ports[port_index];
@@ -255,10 +255,10 @@ bool ums_init(usb_mass_storage *drive) {
 
     u8 cdb1[6] = { 0x00, 0, 0, 0, 0, 0 };
 
-    bool try_again = true;
-    again:
-    // TEST UNIT(6)
-    if (ums_command(drive, cdb1, 6, nullptr, 0, false, 5000) != 0) {
+    // Reset and power-on can leave a unit attention pending on the first TUR.
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (ums_command(drive, cdb1, 6, nullptr, 0, false, 5000) == 0)
+            break;
         u8 cdb2[6] = { 0x03, 0x00, 0x00, 0x00, 18, 0x00 };
         u8 sense[18] = {};
 
@@ -272,16 +272,15 @@ bool ums_init(usb_mass_storage *drive) {
         u8 sense_key = sense[2] & 0x0f;
         u8 asc = sense[12];
         u8 ascq = sense[13];
-        if (sense_key == 0x02 && asc == 0x04 && ascq == 0x01) {
-            if (try_again) {
-                try_again = false;
-                printf("UMS: trying test unit again\n");
-                goto again;
-            }
-        } else {
-            printf("UMS: test unit failed\n");
+        const bool becoming_ready = sense_key == 0x02 && asc == 0x04 && ascq == 0x01;
+        const bool unit_attention = sense_key == 0x06;
+        if (attempt >= 2 || (!becoming_ready && !unit_attention)) {
+            printf("UMS: test unit failed, sense=%b ASC=%b ASCQ=%b\n",
+                   (u32)sense_key, (u32)asc, (u32)ascq);
             return false;
         }
+        if (becoming_ready)
+            wait_ms(*((Timer *)timeradd)->Src, 100);
     }
 
     // READ CAPACITY(10)

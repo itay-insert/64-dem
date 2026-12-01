@@ -9,7 +9,7 @@ int coulmns = 0;
 
 u32 *framebuffer = nullptr;
 
-int padding = 80;
+int padding = 200;
 
 u8 fps = 1; 
 
@@ -31,12 +31,12 @@ extern "C" int main() {
     cursor_Setpos(0, rows-1);
 
     sizeX = 100 / width;
-    sizeY = 200 / hidth;
+    sizeY = framebuffer_height / hidth;
 
 
 
-    constexpr int width = 320;
-    constexpr int height = 200;
+    constexpr int width = framebuffer_width;
+    constexpr int height = framebuffer_height;
     constexpr u32 red = 0xaa0000;
     constexpr u32 blue = 0x0000aa;
 
@@ -74,7 +74,7 @@ extern "C" int main() {
             scancode = read_key(false, false);
             if (scancode == UP || scancode == DOWN || scancode == RIGHT || scancode == LEFT || scancode == 0x01) {
                 inside_loop = true;
-                memset(fb, 0, 320*200*4);
+                memset(fb, 0, width * height * sizeof(*fb));
                 int res = Game(&fps, scancode);
                 if (res)
                     goto exit;
@@ -84,7 +84,7 @@ extern "C" int main() {
             __asm__ volatile("pause");
         }
 
-        memset(fb, 0, 320*200*4);
+        memset(fb, 0, width * height * sizeof(*fb));
         int res = Game(&fps, 0);
         if (res)
             goto exit;

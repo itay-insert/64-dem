@@ -17,7 +17,7 @@ Build 64-dem, partition a USB drive, and install BIOS/UEFI boot files.
 Options:
   --yes                    Skip the typed-device confirmation
   --allow-non-removable    Permit a device not marked removable by Linux
-  -no-gcc, --no-gcc        Omit GCC and GNU Binutils source trees from the USB filesystem
+  -no-gcc, --no-gcc        Copy shell/ without gcc/ and binutils-gdb/
   -h, --help               Show this help
 EOF
 }
@@ -155,6 +155,9 @@ if ((BOOT_SIZE > 440)); then
     exit 1
 fi
 
+source "$ROOT_DIR/include/stage-boot.sh"
+stage_boot_files "$ROOT_DIR" "$BUILD_DIR" "$ROOT_DIR/EFI/boot/BOOTX64.efi"
+
 SHELL_SOURCE="$ROOT_DIR/shell"
 if [[ "$OMIT_TOOLCHAIN" == true ]]; then
     source "$ROOT_DIR/include/stage-shell.sh"
@@ -185,7 +188,7 @@ echo "Installing the BIOS loader into the MBR..."
 sudo dd if="$BUILD_DIR/boot.bin" of="$TARGET" bs=1 count="$BOOT_SIZE" conv=notrunc,fsync status=none
 
 echo "Copying boot/, EFI/, and shell/ to the USB filesystem..."
-sudo mcopy -i "$PARTITION" -s "$ROOT_DIR/boot" "$ROOT_DIR/EFI" "$SHELL_SOURCE" ::/
+sudo mcopy -i "$PARTITION" -s "$BUILD_DIR/boot" "$BUILD_DIR/EFI" "$SHELL_SOURCE" ::/
 
 echo "Updating FAT32 FSInfo..."
 # fsck.fat recalculates the free-cluster count after the file copy. Exit status 1

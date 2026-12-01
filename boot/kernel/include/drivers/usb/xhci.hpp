@@ -122,6 +122,9 @@ typedef struct {
     u8 address;
     u8 speed_id;
     bool superspeed;
+    bool hub;
+    bool unavailable;
+    dma_ret failed_control_buffer;
     dma_ret output_context;
     dma_ret EP0;
     xhci_endpoint_ring endpoint_rings[32];
@@ -174,6 +177,19 @@ u8 wanted_id);
         bool xhci_take_ownership(volatile xhci_cap_regs *cap, TimerSource& timer);
         
         int allocate_scracthpad(u32 scratchpad_count, bool addr_64);
+        struct HubRoute {
+            u32 route;
+            u16 translator;
+            u8 root_port;
+            u8 speed;
+            u8 depth;
+        };
+        HubRoute hub_routes[255] = {};
+        int device_port_capacity = 0;
+        bool configure_hub(u8 port, u8 port_count, u8 think_time, TimerSource &timer) override;
+        bool route_hub_child(u8 port, u8 parent, u8 hub_port) override;
+        bool optional_device(u8 port) const;
+        u8 device_root_port(u8 port) const;
         u64 port_to_address(u8 port);
         u8 read_protocol_slot_type(u8 port, u8 *major = nullptr);
         u8 enable_device_slot(u8 port, TimerSource &timer);

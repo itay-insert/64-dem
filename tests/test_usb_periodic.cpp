@@ -22,6 +22,14 @@ int main() {
     assert(high_speed_plan(0).frames == 0);
     assert(high_speed_plan(15).frames == 0);
     assert(high_speed_plan(16).frames == 0);
+    assert(!split_interrupt_in_plan(0).frames);
+    assert(!split_interrupt_in_plan(256).frames);
+    for (unsigned interval = 1; interval <= 255; ++interval) {
+        auto plan = split_interrupt_in_plan(interval);
+        assert(plan.frames <= interval && plan.frames * 2 > interval);
+        assert(!(plan.frames & (plan.frames - 1)));
+        assert(plan.smask == 1 && plan.cmask == 0x1c);
+    }
     for (unsigned interval = 1; interval <= 14; ++interval) {
         auto plan = high_speed_plan(interval);
         unsigned period = 1u << (interval - 1);

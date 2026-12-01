@@ -37,7 +37,7 @@ void HIDK::init() {
     const u8 port = keyboard_usb_address >> 16; // extract usb address to port, iface and ep
     const u8 iface = keyboard_usb_address >> 8;
     const u8 ep = keyboard_usb_address;
-    if (!controller->ports || port >= controller->ports_count ||
+    if (!controller->ports || port >= controller->device_port_count() ||
         !controller->ports[port].connected || !controller->ports[port].device)
         return init_error("selected port has no enumerated device");
     usb_device &device = *controller->ports[port].device;
@@ -59,7 +59,8 @@ void HIDK::init() {
     usb_setup_packet packet = {0x21, 0x0b, 0,
         interface.descriptor.bInterfaceNumber, 0};  // send SET_PROTOCOL usb packet
 
-    if (!controller->usb_send_packet(packet, device.descriptor.bMaxPacketSize0,
+    const u32 ep0_mps = device.speed == USB_SPEED_SUPER ? 512 : device.descriptor.bMaxPacketSize0;
+    if (!controller->usb_send_packet(packet, ep0_mps,
             0, device.address, *timer->Src, device.port_number))
         return init_error("SET_PROTOCOL control transfer failed");
     const u32 handle = u32(port) << 16 | u32(iface) << 8 | ep;
@@ -94,7 +95,7 @@ void HIDK::completion(void *context, const usb_transfer_result &result, const u8
         keyboard.ready = false;
         const u32 port_index = (result.endpoint_handle >> 16) & 0xffu;
         if (keyboard.controller && keyboard.controller->ports &&
-            port_index < (u32)keyboard.controller->ports_count)
+            port_index < (u32)keyboard.controller->device_port_count())
             keyboard.controller->ports[port_index].hotplug_pending = true;
         return;
     }

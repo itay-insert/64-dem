@@ -366,7 +366,7 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
     u32 device = (u32)pci_address.device;
     u32 function = (u32)pci_address.function;
 
-    int rests = reset_port(port, timer);
+    int rests = port > ports_count ? RESET_SUCCESS : reset_port(port, timer);
     if (rests != RESET_SUCCESS) {
         printf("%s at %u:%u:%u.%u: resetting port %b failed, error_code(%u): %s\n", vendor, 
             segment, 
@@ -442,6 +442,34 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
                 Device.discovered = false;
                 return Device;
             }
+            // xHCI must accept the endpoint contexts before the device request.
+            if (is_xhci && configure_endpoints(Device, Device.config.bConfigurationValue,
+                                               ep0_mps, Device.address, timer) != 0) {
+                Device.discovered = false;
+                return Device;
+            }
+
+            usb_setup_packet set_configuration = {
+                0x00,
+                0x09,
+                Device.config.bConfigurationValue,
+                0,
+                0
+            };
+
+            u64 code = (u64)usb_send_packet(set_configuration, ep0_mps, 0,
+                                            Device.address, timer, port);
+
+            if (code != 1) {
+                printf("USB: set_configuration error\n");
+                Device.discovered = false;
+                return Device;
+            }
+
+            if (!is_xhci && configure_endpoints(Device, Device.config.bConfigurationValue,
+                                                ep0_mps, Device.address, timer) != 0)
+                Device.discovered = false;
+            if (!Device.discovered) return Device;
             for (u16 i = 0; i < Device.usb_interface_count; i++) {
                 u8 iclass = Device.interfaces[i].descriptor.bInterfaceClass;
                 u8 isubclass = Device.interfaces[i].descriptor.bInterfaceSubClass;
@@ -485,35 +513,6 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
                     increase_usbdevices(usb_dev);
                 }
             }
-            // xHCI must accept the endpoint contexts before the device request.
-            if (is_xhci && configure_endpoints(Device, Device.config.bConfigurationValue,
-                                               ep0_mps, Device.address, timer) != 0) {
-                Device.discovered = false;
-                return Device;
-            }
-
-            usb_setup_packet set_configuration = {
-                0x00,
-                0x09,
-                Device.config.bConfigurationValue,
-                0,
-                0
-            };
-
-            u64 code = (u64)usb_send_packet(set_configuration, ep0_mps, 0,
-                                            Device.address, timer, port);
-
-            if (code != 1) {
-                printf("USB: set_configuration error\n");
-                if (is_xhci)
-                    controller.needs_reinit = true;
-                Device.discovered = false;
-                return Device;
-            }
-
-            if (!is_xhci && configure_endpoints(Device, Device.config.bConfigurationValue,
-                                                ep0_mps, Device.address, timer) != 0)
-                Device.discovered = false;
         }
     } else {
         Device.discovered = false;
@@ -539,6 +538,130 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
 
 
 
+bool usb_controller::downstream_root_connected(const usb_port_descriptor &port) {
+    const u32 state = root_port_status(port.root_port);
+    const u32 change = controller_type == xHCI ? (1u << 17) :
+                       controller_type == OHCI ? (1u << 16) : (1u << 1);
+    return state != 0xffffffffu && state != 0xffffu && (state & 1u) && !(state & change);
+}
+
+bool usb_controller::scan_hub(u8 port, TimerSource &timer, int capacity) {
+    const auto &parent = ports[port - 1];
+    const auto &hub = *parent.device;
+    if (parent.hub_depth >= 5) return true;
+    const bool superspeed = hub.speed == USB_SPEED_SUPER;
+    const u16 packet_size = superspeed ? 512 : hub.descriptor.bMaxPacketSize0;
+    auto request = [&](u8 type, u8 code, u16 value, u16 index, u16 length) {
+        return usb_send_packet({type, code, value, index, length},
+                               packet_size, length, hub.address, timer, port);
+    };
+    auto port_status = [&](u16 index, u32 &status) {
+        auto *reply = (u8 *)request(0xa3, 0, 0, index, 4);
+        if (!reply) return false;
+        status = (u32)reply[0] | ((u32)reply[1] << 8) |
+                 ((u32)reply[2] << 16) | ((u32)reply[3] << 24);
+        kfree(reply);
+        return true;
+    };
+    // USB hub class requests, following Linux drivers/usb/core/hub.c.
+    constexpr u16 port_enable = 1, port_reset = 4, port_power = 8;
+    constexpr u16 change_connection = 16, change_reset = 20;
+    const u8 descriptor_type = superspeed ? 0x2a : 0x29;
+    const u8 descriptor_length = superspeed ? 12 : 7;
+    auto *descriptor = (u8 *)request(0xa0, GET_DESCRIPTOR,
+                                    descriptor_type << 8, 0, descriptor_length);
+    if (!descriptor) {
+        printf("USB.%s: hub descriptor request failed on device %u\n", vendor, (u32)port);
+        return true;
+    }
+    const u8 count = descriptor[2];
+    const u8 characteristics = descriptor[3];
+    const u32 power_delay = (u32)descriptor[5] * 2;
+    const bool valid = descriptor[0] >= descriptor_length &&
+                       descriptor[1] == descriptor_type && count &&
+                       (!superspeed || count <= 15);
+    kfree(descriptor);
+    if (!valid || !configure_hub(port, count, (characteristics >> 5) & 3, timer))
+        return true;
+    if (superspeed && !request(0x20, 12, parent.hub_depth, 0, 0)) return true;
+
+    // Ganged and individual power switching both use PORT_POWER requests.
+    for (u16 index = 1; (characteristics & 3) < 2 && index <= count; ++index)
+        if (!request(0x23, 3, port_power, index, 0)) return true;
+    wait_ms(timer, power_delay > 100 ? power_delay : 100);
+
+    for (u16 index = 1; index <= count && device_port_count() < capacity &&
+         !controller.needs_reinit; ++index) {
+        u32 status = 0;
+        if (!port_status(index, status)) break;
+        if (!(status & 1u) || (status & (1u << 3))) continue;
+        if ((status & (1u << 16)) && !request(0x23, 1, change_connection, index, 0))
+            break;
+        wait_ms(timer, 100);
+        if (!port_status(index, status)) break;
+        if ((status & 0x10009u) != 1u) continue;
+
+        if (!request(0x23, 3, port_reset, index, 0)) return false;
+        bool ready = false;
+        for (unsigned retry = 0; retry < 20; ++retry) {
+            wait_ms(timer, 10);
+            if (!port_status(index, status) || (status & 0x10009u) != 1u) break;
+            if ((status & (1u << 20)) && (status & 0x12u) == 2u) {
+                ready = request(0x23, 1, change_reset, index, 0) != nullptr;
+                break;
+            }
+        }
+        const u8 number = device_port_count() + 1;
+        auto &child = ports[number - 1];
+        if (ready) {
+            wait_ms(timer, 10);
+            ready = port_status(index, status) && (status & 0x1001bu) == 3u;
+        }
+        if (ready) {
+            child.port_number = number;
+            child.controller_type = controller_type;
+            child.root_port = parent.root_port ? parent.root_port : port;
+            child.hub_depth = parent.hub_depth + 1;
+            child.downstream_speed = superspeed ? USB_SPEED_SUPER :
+                (status & (1u << 10)) ? USB_SPEED_HIGH :
+                (status & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL;
+            if (route_hub_child(number, port, (u8)index)) {
+                ++downstream_port_count;
+                // Reserve the device record before enumeration can publish it.
+                child.device = new usb_device{};
+                if (child.device) {
+                    *child.device = get_device(number, timer);
+                    child.connected = child.device->discovered;
+                    if (child.connected) continue;
+                    retire_port(number, timer);
+                    for (u16 i = 0; i < child.device->usb_interface_count; ++i)
+                        delete[] child.device->interfaces[i].endpoints;
+                    delete[] child.device->interfaces;
+                    child.device->interfaces = nullptr;
+                    child.device->usb_interface_count = 0;
+                }
+            }
+        }
+        // A USB 2 device may still answer at address zero after a failed
+        // enumeration. Disable its port before resetting another device.
+        if (!superspeed && !request(0x23, 1, port_enable, index, 0)) return false;
+    }
+    return true;
+}
+
+void usb_controller::scan_hubs(TimerSource &timer, int capacity) {
+    for (int i = 0; i < device_port_count() && device_port_count() < capacity &&
+         !controller.needs_reinit; ++i) {
+        const auto &port = ports[i];
+        if (port.connected && port.device && port.device->descriptor.bDeviceClass == 9 &&
+            !scan_hub(port.port_number, timer, capacity)) {
+            printf("USB.%s: could not isolate a failed hub port on device %u\n",
+                   vendor, (u32)port.port_number);
+            break;
+        }
+    }
+}
+
 void usb_controller::scan_ports(TimerSource &timer) {
     for (int i = 0; i < ports_count; i++) {
         if (ports[i].connected) {
@@ -552,6 +675,16 @@ void usb_controller::scan_ports(TimerSource &timer) {
         const u32 status = root_port_status(ports[i].port_number);
         acknowledge_port_change(ports[i].port_number, status);
         ports[i].port_status = root_port_status(ports[i].port_number);
+    }
+    for (int i = 0; i < ports_count; ++i) {
+        if (!ports[i].device || ports[i].device->descriptor.bDeviceClass != 9) continue;
+        auto *expanded = new usb_port_descriptor[255]{};
+        if (!expanded) break;
+        for (int j = 0; j < ports_count; ++j) expanded[j] = ports[j];
+        delete[] ports;
+        ports = expanded;
+        scan_hubs(timer, 255);
+        break;
     }
 }
 
@@ -700,8 +833,12 @@ static void service_keyboard_port(usb_controller &controller, u8 index,
     const bool live = (status & 1u) != 0;
     const u32 connect_change = controller.controller_type == xHCI ? (1u << 17) :
                                controller.controller_type == OHCI ? (1u << 16) : (1u << 1);
-    if ((status & connect_change) || live != port.connected)
+    if ((status & connect_change) || live != port.connected) {
         port.hotplug_pending = true;
+        for (int i = controller.ports_count; i < controller.device_port_count(); ++i)
+            if (controller.ports[i].root_port == number)
+                controller.ports[i].connected = false;
+    }
     controller.acknowledge_port_change(number, status);
     port.port_status = controller.root_port_status(number);
     if (!port.hotplug_pending) return;
@@ -805,7 +942,7 @@ void GlobalUSB::service_keyboard_hotplug(TimerSource &timer) {
         ((now - hotplug_previous_tick) & 0xffffffu) < period) {
         bool pending = false;
         auto check = [&](usb_controller &controller) {
-            for (int i = 0; controller.ports && i < controller.ports_count; ++i)
+            for (int i = 0; controller.ports && i < controller.device_port_count(); ++i)
                 if (controller.ports[i].hotplug_pending) pending = true;
         };
         for (u8 i = 0; i < uhci_count; ++i) check(uhci_controllers[i]);
@@ -835,6 +972,16 @@ void GlobalUSB::service_keyboard_hotplug(TimerSource &timer) {
             service_keyboard_port(*selected, port, keyboard, timer);
             processed_controller = selected;
             processed_port = port;
+        } else if (selected && selected->ports && port < selected->device_port_count()) {
+            const auto &device_port = selected->ports[port];
+            if (!device_port.connected || device_port.hotplug_pending ||
+                selected->controller.needs_reinit) {
+                keyboard.ready = false;
+                keyboard.process_report({});
+                selected->usb_unregister_interrupt(timer);
+                keyboard_usb_found = false;
+                keyboard_usb_address = 0;
+            }
         }
     }
     auto service = [&](usb_controller &controller) {
@@ -882,7 +1029,7 @@ static bool collect_interfaces(usb_controller &controller, u8 class_code,
     if (controller.status || !controller.ports || controller.ports_count <= 0)
         return true;
 
-    for (int port_index = 0; port_index < controller.ports_count; ++port_index) {
+    for (int port_index = 0; port_index < controller.device_port_count(); ++port_index) {
         const usb_port_descriptor &port = controller.ports[port_index];
         if (!port.connected || !port.device || !port.device->discovered ||
             !port.device->interfaces)

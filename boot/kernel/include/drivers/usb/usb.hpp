@@ -212,6 +212,11 @@ typedef struct {
     u32 port_status;
     usb_device *device = nullptr;
     bool hotplug_pending = false;
+    u8 root_port = 0;
+    u8 hub_depth = 0;
+    usb_speed downstream_speed = USB_SPEED_UNKNOWN;
+    u8 translator_address = 0;
+    u8 translator_port = 0;
 } usb_port_descriptor;
 
 // Pick the first boot-keyboard interrupt-IN endpoint in descriptor order.
@@ -304,6 +309,11 @@ class usb_controller {
         void transfer_phase(usb_async_request &async, u32 phase);
         void transfer_complete(usb_async_request &async, int status);
         usb_transfer_result transfer_result(int status, u32 handle = 0) const;
+        void scan_hubs(TimerSource &timer, int capacity);
+        bool scan_hub(u8 port, TimerSource &timer, int capacity);
+        virtual bool configure_hub(u8, u8, u8, TimerSource &) { return true; }
+        virtual bool route_hub_child(u8, u8, u8) { return true; }
+        bool downstream_root_connected(const usb_port_descriptor &port);
     public:
         // Called automatically after enumeration. Sources are masked in the ISR;
         // foreground service drains controller events and unmasks them again.
@@ -336,6 +346,8 @@ class usb_controller {
         int status;
         usb_port_descriptor *ports = nullptr;
         int ports_count = 0;
+        int downstream_port_count = 0;
+        int device_port_count() const { return ports_count + downstream_port_count; }
         bool discover_controller(usb_controller_t *controller, u8 class_code, u8 subclass, u8 prog_if, const char *str);
         void MapController(usb_controller_t *controller, u8 type);
         void construct_controller(void);

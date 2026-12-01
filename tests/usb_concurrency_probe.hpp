@@ -3,12 +3,14 @@
 // the production kernel. BOT commands here validate transport concurrency; this
 // is not the mass-storage abstraction.
 #include "drivers/usb/usb.hpp"
+#include "drivers/storage/ums.hpp"
 #include "drivers/display/vga.h"
 #include "x86-64/memory/kmalloc.h"
 
 extern volatile u64 keyboard_irq_count;
 extern u64 keyboard_usb_address;
 extern bool keyboard_usb_found;
+extern u8 ums_command(usb_mass_storage *, const u8 *, u8, void *, u32, bool, u32);
 
 static void usb_concurrency_probe(GlobalUSB &USB, TimerSource &timer) {
     auto found = USB.find_interface(8, 6, true, 0x50);
@@ -105,6 +107,25 @@ static void usb_concurrency_probe(GlobalUSB &USB, TimerSource &timer) {
             return csw.status;
         };
         u8 sector[512] = {};
+        usb_mass_storage drive = {};
+        drive.controller = hc;
+        drive.endpoint_in_addr = in_handle;
+        drive.endpoint_out_addr = out_handle;
+        // The emulator uses a disposable overlay. Leave the patterned test LBAs intact.
+        u8 write_cdb[10] = {0x2a, 0, 0, 0, 0, 64, 0, 0, 1, 0};
+        u8 read_cdb[10] = {0x28, 0, 0, 0, 0, 64, 0, 0, 1, 0};
+        for (unsigned i = 0; i < sizeof(sector); ++i) sector[i] = (u8)(i ^ 0xa5);
+        if (ums_command(&drive, write_cdb, sizeof(write_cdb), sector, sizeof(sector), false, 1000) ||
+            ums_command(&drive, read_cdb, sizeof(read_cdb), sector, sizeof(sector), true, 1000)) {
+            printf("CONCURRENCY FAIL SCSI write/read\n");
+            return;
+        }
+        for (unsigned i = 0; i < sizeof(sector); ++i) {
+            if (sector[i] != (u8)(i ^ 0xa5)) {
+                printf("CONCURRENCY FAIL SCSI write/read mismatch\n");
+                return;
+            }
+        }
         bool good = command(0x12, sector, 36, 0) == 0;
         for (unsigned i = 0; good && i < 3; ++i) {
             int status = command(0, sector, 0, 0);
