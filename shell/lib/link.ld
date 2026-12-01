@@ -9,7 +9,7 @@ SECTIONS {
         *(.text*)
     }
 
-    .rodata ALIGN (1) : SUBALIGN(1) {
+    .rodata : {
         *(.rodata*)
     }
 

@@ -11,11 +11,20 @@ u32 *framebuffer = nullptr;
 
 int padding = 80;
 
-u8 fps = 0; 
+u8 fps = 1; 
 
 static inline u64 calc_frames(u8 fps) {
     return (read_freq() / fps);
 }
+
+
+#define UP 0x48
+#define LEFT 0x4B
+#define RIGHT 0x4D
+#define DOWN 0x50
+
+extern bool inside_loop;
+
 
 extern "C" int main() {
     Get(&rows, &coulmns, getshellsize());
@@ -53,26 +62,44 @@ extern "C" int main() {
 
 
     while (1) {
-        u8 scancode = read_key(false, false);
-        // read current scancode
 
-        if (scancode == 0x01) { // exit game if escape pressed
-            restore_stdout();
-            clear_screen();
-            cursor_Setpos(0, 0);
-            free(fb);
-            set_timeout();
-            return 0;
-        }
+        u8 scancode = 0;
 
+        inside_loop = false;
         u64 frameticks = calc_frames(fps);
-        u64 nextframe = (timer_read() + frameticks) % get_max_ticks();
+        u64 current_tick = timer_read();
+        u64 mask = get_max_ticks();
 
-        while (timer_read() < nextframe) {
-            Game(&fps, scancode);
+        while (((timer_read() - current_tick) & mask) < frameticks) {
+            scancode = read_key(false, false);
+            if (scancode == UP || scancode == DOWN || scancode == RIGHT || scancode == LEFT || scancode == 0x01) {
+                inside_loop = true;
+                memset(fb, 0, 320*200*4);
+                int res = Game(&fps, scancode);
+                if (res)
+                    goto exit;
+                sys_present();
+                inside_loop = false;
+            }
+            __asm__ volatile("pause");
         }
+
+        memset(fb, 0, 320*200*4);
+        int res = Game(&fps, 0);
+        if (res)
+            goto exit;
+            
 
         sys_present(); // present the user framebuffer
+
+       
     }
 
+    exit:
+        restore_stdout();
+        clear_screen();
+        cursor_Setpos(0, 0);
+        free(fb);
+        set_timeout();
+        return 0;
 }
