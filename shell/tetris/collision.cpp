@@ -499,12 +499,17 @@ int Game(u8 *fps, u8 scancode) {
     char *str1 = "SCORE:";
     println(str1, 10, 2);
     print_unsigned((u32)score, 11, 2+get_size(str1)-3);
-    
-    println("?: Down drop Up flip", 12, 0); // controls
-    println("LEFT left RIGHT right", 13, 0);
 
-    println("Next:", 15, 3); // draw next tetromino
-    draw_tetromino(&tetrominos[ran], 15, 2);
+
+    char *str2 = "LEVEL:";
+    println(str2, 12, 2);
+    print_unsigned((u32)level, 13, 2+get_size(str2)-3);
+
+    println("?: Down drop Up flip", 14, 0); // controls
+    println("LEFT left RIGHT right", 15, 0);
+
+    println("Next:", 17, 3); // draw next tetromino
+    draw_tetromino(&tetrominos[ran], 17, 2);
     
 
     if (row_cleared) {
