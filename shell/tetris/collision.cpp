@@ -519,6 +519,7 @@ int Game(u8 *fps, u8 scancode) {
         row_count++;
         if (row_count == 10) {
             ++(*fps);
+            level++;
             row_count = 0;
         }
     } else if (lost)
