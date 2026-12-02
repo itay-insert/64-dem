@@ -27,7 +27,36 @@ void draw_block(u8 color, int row, int coulmn) {
         }
     }
 
+
 }
+
+
+block_descriptor Blocks[8] = {0};
+
+void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn) {
+    u8 color = tetromino->color;
+    u8 *map = tetromino->map;
+
+
+
+    for (u8 i = 0; i < 8; i++) {
+        Blocks[i].on = (bool)map[i];
+        Blocks[i].row = row + (i >> 2);
+        Blocks[i].coulmn = coulmn + (i & 0x03);
+        if (Blocks[i].on) {
+            int x = Blocks[i].coulmn * 10;
+            int y = Blocks[i].row * 10;
+            for (int i = y; i < (y+sizeY); i++) {
+                for (int j = x; j < (x+sizeX); j++) {
+                    framebuffer[i * 320 + j] = vga16_color[color];
+                }
+            }
+        }
+    }
+}
+
+
+
 
 void transform_90(int *x, int *y, int x_base, int y_base, u8 flip) {
     for (u8 i = 0; i < flip; i++) {

@@ -136,7 +136,6 @@ static void check_rows(void) {
     // scan all 20 rows
     for (int i = row; i < 20; i++) {
         if (i > 0 && scan_row(i)) {
-            rows_cleared++;
             row_cleared = true;
             for (int j = (i-1); j >= 0; j--) 
                 MoveRowDown(j);
@@ -299,6 +298,8 @@ void TetrominoObject::AdjustPositions(void) {
 }
 
 
+
+
 void TetrominoObject::DrawObj(void) {
     // adjust flip count according to tetromino count
 
@@ -356,10 +357,13 @@ bool inside_loop = false;
 u8 row_count = 0;
 int score = 0;
 int level = 0;
+int ran = 0xFFFFFFFF;
 
 int Game(u8 *fps, u8 scancode) {
     if (object == nullptr) {
-        int ran = random();
+        if (ran == 0xFFFFFFFF)
+            ran = random();
+
         Obj.coulmn = 3;
         Obj.row = 0;
         Obj.former_coulmn = 3;
@@ -381,6 +385,8 @@ int Game(u8 *fps, u8 scancode) {
 
 
         object = &Obj;
+
+        ran = random();
     }
 
    
@@ -454,14 +460,14 @@ int Game(u8 *fps, u8 scancode) {
     }
 
     set_global_color(15);
-    println("TETRIS.ELF", 0, 0);
-    println("Alexey pajnto @1984", 1, 0);
+    println("TETRIS.ELF", 0, 0); // file name
+    println("Alexey pajnto @1984", 1, 0);  // credits
     println("Nintendo @1988", 2, 0);
     println("OS ABI: 64-dem", 3, 0);
     println("Port by: Itay Madem", 4, 0);
 
 
-    char *str = "STATISTICS:";
+    char *str = "STATISTICS:"; // statistics
     println(str, 5, 0);
 
     println("I ", 6, 1);
@@ -486,7 +492,7 @@ int Game(u8 *fps, u8 scancode) {
     print_unsigned((u32)tetrominos[6].statistics, 7, 7);
 
 
-    char *str0 = "ROWS CLEARED:";
+    char *str0 = "ROWS CLEARED:"; // print rows cleared and score
     println(str0, 8, 2);
     print_unsigned((u32)rows_cleared, 9, 2+get_size(str0)-3);
     
@@ -494,8 +500,11 @@ int Game(u8 *fps, u8 scancode) {
     println(str1, 10, 2);
     print_unsigned((u32)score, 11, 2+get_size(str1)-3);
     
-    println("?: Down drop Up flip", 12, 0);
+    println("?: Down drop Up flip", 12, 0); // controls
     println("LEFT left RIGHT right", 13, 0);
+
+    println("Next:", 15, 3); // draw next tetromino
+    draw_tetromino(&tetrominos[ran], 15, 2);
     
 
     if (row_cleared) {

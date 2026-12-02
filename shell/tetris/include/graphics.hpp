@@ -13,6 +13,7 @@ extern int sizeX;
 
 
 extern void draw_block(u8 color, int row, int coulmn);
+extern void draw_tetromino(tetromino_descriptor *tetromino, int row, int coulmn);
 extern void transform_90(int *x, int *y, int x_base, int y_base, u8 flip);
 
 extern void draw_char(char ch, int column, int row);
