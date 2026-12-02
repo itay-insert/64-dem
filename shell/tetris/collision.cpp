@@ -9,8 +9,8 @@ extern block_descriptor blocks[8];
 
 class TetrominoObject {
     private:
-        u8 dir_flag;
         int directions[4];
+        u8 dir_flag;
 
         void outside(void);
         void MoveBlocks(int x_amt, int y_amt, int *current_row, int *current_coulmn);
@@ -171,25 +171,36 @@ static inline bool inside(int row, int coulmn) {
 }
 
 
+
+static inline void push_block(block_descriptor *block, u8 amt, bool left) {
+   
+    if (left)
+        block->coulmn -= amt;
+    else
+        block->coulmn += amt;
+
+
+}
+
+
 void TetrominoObject::outside(void) {
     dir_flag = 0;
-    // set dir_flag to 0
-
 
     for (u8 i = 0; i < 8; i++) {
         if (ObjBlocks[i].on) {
+
             int x = ObjBlocks[i].coulmn;
             int y = ObjBlocks[i].row;
 
 
             if (x < 0) {
                 int distance = -x; // neg the neg
-                directions[LEFT_DIR] = distance;
-                dir_flag |= (1 << LEFT_DIR);
-            } else if (x > 9) {
-                int distance = x - 9;
                 directions[RIGHT_DIR] = distance;
                 dir_flag |= (1 << RIGHT_DIR);
+            } else if (x > 9) {
+                int distance = x - 9;
+                directions[LEFT_DIR] = distance;
+                dir_flag |= (1 << LEFT_DIR);
             } 
 
 
@@ -207,24 +218,24 @@ void TetrominoObject::outside(void) {
 
                 if (former_blocks[i].row < ObjBlocks[i].row) {
                     int distance = ObjBlocks[i].row - former_blocks[i].row;
-                    directions[DOWN_DIR] = distance;
-                    dir_flag |= (1 << DOWN_DIR);
-                } else if (ObjBlocks[i].row < former_blocks[i].row) {
-                    int distance = former_blocks[i].row - ObjBlocks[i].row;
                     directions[UP_DIR] = distance;
                     dir_flag |= (1 << UP_DIR);
+                } else if (ObjBlocks[i].row < former_blocks[i].row) {
+                    int distance = former_blocks[i].row - ObjBlocks[i].row;
+                    directions[DOWN_DIR] = distance;
+                    dir_flag |= (1 << DOWN_DIR);
                 }
             } 
 
 
             if (y < 0) {
                 int distance = -y; // neg the neg
-                directions[UP_DIR] = distance;
-                dir_flag |= (1 << UP_DIR);
-            } else if (y > 19) {
-                int distance = y - 19;
                 directions[DOWN_DIR] = distance;
                 dir_flag |= (1 << DOWN_DIR);
+            } else if (y > 19) {
+                int distance = y - 19;
+                directions[UP_DIR] = distance;
+                dir_flag |= (1 << UP_DIR);
             }
 
         }
@@ -247,15 +258,15 @@ void TetrominoObject::MoveBlocks(int x_amt, int y_amt, int *current_row, int *cu
 
 
 void TetrominoObject::move_blocks(void) {
-    if (dir_flag & LEFT_MASK) 
-        MoveBlocks(directions[LEFT_DIR], 0, &row, &coulmn);
-    else if (dir_flag & RIGHT_MASK)
-        MoveBlocks(-directions[RIGHT_DIR], 0, &row, &coulmn);
+    if (dir_flag & RIGHT_MASK) 
+        MoveBlocks(directions[RIGHT_DIR], 0, &row, &coulmn);
+    else if (dir_flag & LEFT_MASK)
+        MoveBlocks(-directions[LEFT_DIR], 0, &row, &coulmn);
     
     if (dir_flag & UP_MASK)
-        MoveBlocks(0, directions[UP_DIR], &row, &coulmn);
+        MoveBlocks(0, -directions[UP_DIR], &row, &coulmn);
     else if (dir_flag & DOWN_MASK)
-        MoveBlocks(0, -directions[DOWN_DIR], &row, &coulmn);
+        MoveBlocks(0, directions[DOWN_DIR], &row, &coulmn);
 }
 
 

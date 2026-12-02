@@ -277,9 +277,7 @@ int main() {
                         
                         char *path = make_str(command + size + (command[size] == ' '));
                         ls(path);
-                        free(path);
-                        
-                        ls(command + size + (command[size] == ' '));                        
+                        free(path);               
 
                         goto exit;
                     }
