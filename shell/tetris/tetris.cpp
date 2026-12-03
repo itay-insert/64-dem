@@ -11,10 +11,13 @@ u32 *framebuffer = nullptr;
 
 int padding = 200;
 
-u8 fps = 1; 
+int fps = 2; 
 
-static inline u64 calc_frames(u8 fps) {
-    return (read_freq() / fps);
+static inline u64 calc_frames(int fps) {
+    u64 frames = read_freq() / (fps / 2);
+    if (fps % 2)
+        frames -= read_freq() / ((fps % 2) << 2);
+    return frames;
 }
 
 

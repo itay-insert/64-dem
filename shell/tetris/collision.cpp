@@ -359,7 +359,7 @@ int score = 0;
 int level = 0;
 int ran = 0xFFFFFFFF;
 
-int Game(u8 *fps, u8 scancode) {
+int Game(int *fps, u8 scancode) {
     if (object == nullptr) {
         if (ran == 0xFFFFFFFF)
             ran = random();
