@@ -181,6 +181,7 @@ void pci_print_devices(void);
 void pci_detect_devices(void);
 int PCI_list(void);
 void pci_init(void);
+void pci_enable(pci_address_t *p, int mem, int io, int master);
 
 KERNEL_EXTERN_C_END
 

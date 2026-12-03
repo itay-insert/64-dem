@@ -10,6 +10,7 @@ extern void enable_reverse_video(void);
 extern void reset_video(void);
 extern void clear_screen(void);
 extern void make_blank_rows(int n);
+extern void timer_sample_counter(void);
 extern void delete_rows(int n);
 
 u64 former_ss = 0;
@@ -130,6 +131,7 @@ static bool stdout_parse(void) {
 
 void timer_handler(u64 cs, u64 rip) {
 	timer_ticks++;
+    timer_sample_counter();
     cursor_ticks++;
 
     if (cursor_ticks == 500) {

@@ -27,3 +27,5 @@ class Timer {
 
 void wait_ms(TimerSource& timer, u64 ms);
 extern "C" void sleep_ms(u64 ms);
+extern "C" u32 plat_ms(void);
+extern "C" void udelay(u32 us);

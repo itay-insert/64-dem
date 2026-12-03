@@ -49,6 +49,10 @@ u64 buffer_index = 0;
 
 u64 cycles = 0;
 
+u16 E_version = 0x1371;
+pci_address_t addr = {0};
+
+
 static inline bool sb16_reset_dsp(void) {
     outb(0x224+DSP_RESET, 1); // send 1 to the dsp reset port
     
@@ -98,7 +102,7 @@ void sb16_find_callback(const PCI_ret *device, void *context) {
         return;
 
 
-    if (device->vendor_id != 0x1274 || device->device_id != 0x1371)
+    if (device->vendor_id != 0x1274 || device->device_id != E_version)
         return;
 
 
@@ -118,15 +122,24 @@ void sb16_find_callback(const PCI_ret *device, void *context) {
     dev->io_base = bar0.address;
     dev->legacy = false;
     pci_set_command_bits(address, PCI_COMMAND_IO_SPACE | PCI_COMMAND_BUS_MASTER, 0); // enable bus mastering and space i/o for pci sb16
+    addr = address;
 }
+
+
 
 
 
 bool SB16::sb16_init(sb16 *dev) {
     if (!sb16_reset_dsp()) {
+        E_version = 0x1371;
         if (pci_enumerate(sb16_find_callback, dev) != PCI_STATUS_SUCCESS) 
             return false;
 
+        if (dev->found == false) {
+            E_version = 0x5000;
+            if (pci_enumerate(sb16_find_callback, dev) != PCI_STATUS_SUCCESS) 
+                return false;
+        }
         return dev->found;
     } else {
         dev->legacy = true;
@@ -137,7 +150,6 @@ bool SB16::sb16_init(sb16 *dev) {
 }
 
 dma_ret sb16_dma = {0};
-
 
 bool sb16_legacy_init(void) {
     outb(io_base+DSP_WRITE, 1); // turn speaker on
@@ -197,8 +209,69 @@ bool sb16_legacy_init(void) {
 #define ES_SYNC_RES (1 << 14)
 #define ES_DAC2_EN (1 << 5)
 
+static bool es1371_src_write(u16 base, u8 address, u16 value) {
+    constexpr u32 busy = 1u << 23;
+    constexpr u32 write_enable = 1u << 24;
+    constexpr u32 control_mask = 0xFu << 19;
 
-bool sb16_pci_init(sb16 *dev) {
+    for (unsigned attempt = 0; attempt < 10000; ++attempt) {
+        const u32 state = inl(base + RATE_CONVERTOR);
+        if ((state & busy) == 0) {
+            outl(base + RATE_CONVERTOR,
+                 (state & control_mask) | ((address & 0x7Fu) << 25) |
+                 write_enable | value);
+            return true;
+        }
+    }
+    return false;
+}
+
+
+static bool es1371_codec_access(u16 base, u8 reg, u16 &value) {
+    constexpr u32 codec_busy = 1u << 30;
+    constexpr u32 codec_ready = 1u << 31;
+    constexpr u32 src_busy = 1u << 23;
+    constexpr u32 src_window = 1u << 16;
+    constexpr u32 src_state_mask = 0x00870000u;
+
+    const u16 codec = base + AC97;
+    const u16 src = base + RATE_CONVERTOR;
+    u32 status = 0;
+
+    const auto wait_bits = [&status](u16 port, u32 mask, u32 expected) {
+        for (unsigned attempt = 0; attempt < 10000; ++attempt) {
+            status = inl(port);
+            if ((status & mask) == expected)
+                return true;
+        }
+        return false;
+    };
+
+    if (!wait_bits(codec, codec_busy, 0) || !wait_bits(src, src_busy, 0))
+        return false;
+
+    constexpr u32 src_controls = 0xFu << 19;
+    const u32 saved_src = status & ((0x7Fu << 25) | src_controls);
+    outl(src, (saved_src & src_controls) | src_window);
+
+    const bool can_issue = wait_bits(src, src_state_mask, 0) &&
+                           wait_bits(src, src_state_mask, src_window);
+    if (can_issue)
+        outl(codec, (1u << 23) | ((reg & 0x7Fu) << 16));
+
+    if (!wait_bits(src, src_busy, 0))
+        return false;
+    outl(src, saved_src);
+
+    if (!can_issue || !wait_bits(codec, codec_busy | codec_ready, codec_ready))
+        return false;
+
+    value = static_cast<u16>(status);
+    return true;
+}
+
+
+bool sb16_pci_init_e1371(sb16 *dev) {
     if (dev->legacy || !dev->found)
         return false;
 
@@ -217,6 +290,42 @@ bool sb16_pci_init(sb16 *dev) {
     sleep_ms(2); // wait two mileseconds for reset
 
     outl(io_base+SB_CTL, 0); // release reset
+
+    const auto wait_src_idle = [io_base]() {
+        for (unsigned attempt = 0; attempt < 10000; ++attempt) {
+            if ((inl(io_base + RATE_CONVERTOR) & (1u << 23)) == 0)
+                return true;
+        }
+        return false;
+    };
+
+    if (!wait_src_idle())
+        return false;
+    outl(io_base + RATE_CONVERTOR, 1u << 22); // Disable SRC during setup.
+
+    for (unsigned address = 0; address < 0x80; ++address) {
+        if (!es1371_src_write(io_base, static_cast<u8>(address), 0))
+            return false;
+    }
+
+    constexpr u8 channels[] = {0x70, 0x74, 0x78}; // DAC1, DAC2, ADC
+    for (u8 channel : channels) {
+        if (!es1371_src_write(io_base, channel,     0x0100) ||
+            !es1371_src_write(io_base, channel + 1, 0x4000))
+            return false;
+    }
+
+    constexpr u8 gains[] = {0x6C, 0x6D, 0x7C, 0x7D, 0x7E, 0x7F};
+    for (u8 address : gains) {
+        if (!es1371_src_write(io_base, address, 0x1000))
+            return false;
+    }
+
+    if (!wait_src_idle())
+        return false;
+    outl(io_base + RATE_CONVERTOR, 0); // Enable SRC after the last write.
+    if (!wait_src_idle())
+        return false;
 
 
     buffer_size = 256000;
@@ -241,8 +350,62 @@ bool sb16_pci_init(sb16 *dev) {
     outl(io_base+DAC2_SIZE, (buffer_size >> 2) - 1); // set up size in DWORDs
 
 
+   
     return true;
 }
+
+
+
+static bool es1370_codec_write(u16 base, u8 reg, u8 value) {
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        if ((inl(base + SB_STATUS) & (1u << 10)) == 0) {
+            outw(base + 0x10, (static_cast<u16>(reg) << 8) | value);
+            return true;
+        }
+        sleep_ms(1);
+    }
+    return false;
+}
+
+
+
+bool sb16_pci_init_e1370(sb16 *dev) {
+    if (dev->legacy || !dev->found)
+        return false;
+
+    u16 io_base = dev->io_base;
+
+    outl(io_base + SERIAL, 0);
+    outl(io_base + SB_CTL, (30u << 16) | (1u << 1));
+
+    if (!es1370_codec_write(io_base, 0x16, 0x03))
+        return false;
+    sleep_ms(1);
+
+    if (!es1370_codec_write(io_base, 0x17, 0x00) || // Codec clock
+        !es1370_codec_write(io_base, 0x10, 0x00) || // Clear other output routes
+        !es1370_codec_write(io_base, 0x11, 0x0C) || // Route DAC2 to L/R
+        !es1370_codec_write(io_base, 0x00, 0x08) || // Master left
+        !es1370_codec_write(io_base, 0x01, 0x08) || // Master right
+        !es1370_codec_write(io_base, 0x02, 0x08) || // PCM left
+        !es1370_codec_write(io_base, 0x03, 0x08))   // PCM right
+        return false;
+
+    
+    buffer_size = 256000;
+    sb16_dma = allocate_dma(256000); // allocate 256kb of dma for sb16
+    
+    if (sb16_dma.physical_address & ~0xFFFFFFFF) //  make sure the allocation stays withing the 32-bit range
+        return false;
+
+    u32 phys = (u32)sb16_dma.physical_address;
+    dma_addr = sb16_dma.virtual_address;
+
+
+    
+}
+
+
 
 
 SB16::SB16() {
@@ -256,7 +419,7 @@ SB16::SB16() {
         }
 
     } else if (!device.legacy) {
-        if (!sb16_pci_init(&device)) {
+        if (!sb16_pci_init_e1371(&device)) {
             found = false;
             printf("SB16: PCI soundblaster init failed\n");
         }

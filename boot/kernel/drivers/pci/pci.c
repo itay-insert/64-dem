@@ -618,3 +618,15 @@ void pci_init(void) {
     }
     printf("%d PCI devices detected\n", PCI_list());
 }
+
+
+void pci_enable(pci_address_t *p, int mem, int io, int master) {
+    u16 c;
+    pci_enable_device(*p);
+    c = pci_read16(*p, 4);
+    if (mem) c |= 2;
+    if (io) c |= 1;
+    if (master) c |= 4;
+    c &= ~0x0400;   /* INTx enabled */
+    pci_write16(*p, 4, c);
+}

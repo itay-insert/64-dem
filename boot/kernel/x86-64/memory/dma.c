@@ -253,3 +253,33 @@ u64 dma_phys_to_virt(u64 phys) {
    
     return 1;
 }
+
+
+void flush_dma(void *ptr, u64 size) {
+    u64 pages = (size + 4095) >> 12;
+    flush_pages((u64)ptr, pages);
+}
+
+
+u64 vphys(void *buffer) {
+    PAGING_LOOKUP_DESCRIPTOR lookup = paging_lookup((u64)buffer, KernelPML4);
+    if (lookup.status != 0)
+        return 1;
+
+    return lookup.physical_address;
+}
+
+
+void *dma_alloc(u64 size) {
+    dma_ret alloc = allocate_dma(size);
+    if (alloc.status != 0)
+        return NULL;
+
+    return (void *)alloc.virtual_address;
+}
+
+
+
+void dma_free(void *alloc) {
+    free_dma((u64)alloc);
+}

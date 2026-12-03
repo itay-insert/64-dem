@@ -77,17 +77,20 @@ Timer::Timer() {
 
 }
 
-void wait_ms(TimerSource& timer, u64 ms) {
-    const u64 target = (timer.read_freq() * ms + 999) / 1000;
-    u32 previous = (u32)timer.read() & 0x00FFFFFFu;
+static void wait_ticks(TimerSource &timer, u64 target) {
+    u64 previous = timer.read();
     u64 elapsed = 0;
 
     while (elapsed < target) {
-        u32 current = (u32)timer.read() & 0x00FFFFFFu;
-        elapsed += (current - previous) & 0x00FFFFFFu;
+        const u64 current = timer.read();
+        elapsed += (current - previous) & timer.max_ticks;
         previous = current;
         __asm__ volatile("pause");
     }
+}
+
+void wait_ms(TimerSource &timer, u64 ms) {
+    wait_ticks(timer, (timer.read_freq() * ms + 999) / 1000);
 }
 
 
@@ -121,4 +124,41 @@ extern "C" u64 get_max_ticks() {
     TimerSource *source = timer->Src;
 
     return source->max_ticks;
+}
+
+
+
+static u64 platform_ticks(TimerSource &source) {
+    static u64 extended_ticks;
+    u64 previous = __atomic_load_n(&extended_ticks, __ATOMIC_RELAXED);
+    u64 current;
+    do {
+        current = previous + ((source.read() - previous) & source.max_ticks);
+    } while (!__atomic_compare_exchange_n(&extended_ticks, &previous, current,
+                                          false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    return current;
+}
+
+extern "C" void timer_sample_counter(void) {
+    // Sample short hardware counters between calls to plat_ms() so wraps are counted.
+    platform_ticks(*reinterpret_cast<Timer *>(timeradd)->Src);
+}
+
+extern "C" u32 plat_ms(void) {
+    TimerSource &source = *reinterpret_cast<Timer *>(timeradd)->Src;
+    const u64 ticks = platform_ticks(source);
+    const u64 frequency = source.read_freq();
+    return static_cast<u32>((ticks / frequency) * 1000 +
+                            (ticks % frequency) * 1000 / frequency);
+}
+
+extern "C" void udelay(u32 us) {
+    TimerSource &source = *reinterpret_cast<Timer *>(timeradd)->Src;
+    constexpr u64 microseconds_per_second = 1000000;
+    const u64 frequency = source.read_freq();
+    const u64 whole_ticks = (frequency / microseconds_per_second) * us;
+    const u64 fractional_ticks = (frequency % microseconds_per_second) * us;
+    const u64 target = whole_ticks +
+        (fractional_ticks + microseconds_per_second - 1) / microseconds_per_second;
+    wait_ticks(source, target);
 }

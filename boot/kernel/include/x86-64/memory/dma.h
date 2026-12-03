@@ -18,6 +18,11 @@ void free_dma(u64 base);
 
 u64 dma_phys_to_virt(u64 phys);
 
+void flush_dma(void *ptr, u64 size);
+u64 vphys(void *buffer);
+void *dma_alloc(u64 size);
+void dma_free(void *alloc);
+
 KERNEL_EXTERN_C_END
 
 #endif

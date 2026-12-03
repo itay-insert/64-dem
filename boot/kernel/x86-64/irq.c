@@ -6,12 +6,13 @@ static struct {
     void *context;
 } handlers[DEVICE_IRQ_COUNT];
 
-static u64 lock_irqs(void) {
+u64 lock_irqs(void) {
     u64 flags;
     __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
     return flags;
 }
-static void unlock_irqs(u64 flags) {
+
+void unlock_irqs(u64 flags) {
     if (flags & (1u << 9)) __asm__ volatile("sti" ::: "memory");
 }
 u8 device_irq_allocate(device_irq_handler handler, void *context) {
