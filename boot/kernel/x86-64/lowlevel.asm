@@ -136,7 +136,6 @@ out dx, al
 mov al, 0xFF ; mask pic
 out 0x21, al
 out 0xA1, al
-
 ret 
 
 

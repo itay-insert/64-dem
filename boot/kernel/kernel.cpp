@@ -28,6 +28,7 @@
 #include "x86-64/scheduler.hpp"
 #include "x86-64/syscall.h"
 #include "x86-64/memory/kmalloc.h"
+#include "drivers/sound/sound.hpp"
 #ifdef NVME_QEMU_PROBE
 #include "../../tests/nvme_qemu_probe.hpp"
 #endif
@@ -378,6 +379,7 @@ extern "C" void kernel_main(BOOT_INFO64 *info64, BOOT_INFO32 *info32, u64 stack,
     printf("OpenPath(): 0x%b\n", path.status);
 
     if (path.status) {
+
         u64 file_handle = fat32.open_file_by_index(path.index, "SIGN    BIN");
         if (file_handle != 0xFFFFFFFF) {
             char *sign = new char[2];
@@ -397,7 +399,21 @@ extern "C" void kernel_main(BOOT_INFO64 *info64, BOOT_INFO32 *info32, u64 stack,
     path = fat32.open_path("/SHELL/");
 
     if (path.status) {
-        u64 file_handle = fat32.open_file_by_index(path.index, "CMD     ELF");
+        sound_init();
+
+        u64 file_handle = fat32.open_file_by_index(path.index, "SONGB   WAV");
+
+        if (file_handle != 0xFFFFFFFF) {
+            u64 size = fat32.get_filesize(file_handle);
+            void *buffer = kmalloc(size);
+            memset(buffer, 0, size);
+            fat32.read_file(file_handle, 0, size, buffer);
+            fat32.close_file(file_handle);
+            sdev->stream(SampleRate::Hz8000, BIT8, false, buffer, size);
+        }
+
+
+        file_handle = fat32.open_file_by_index(path.index, "CMD     ELF");
         if (file_handle != 0xFFFFFFFF) {
             StartProccess(file_handle, &fat32, 0);
         }

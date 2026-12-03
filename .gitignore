@@ -10,3 +10,4 @@ write.asm
 /shell/gcc/
 /shell/binutils-gdb/
 tetris.asm
+/lindep

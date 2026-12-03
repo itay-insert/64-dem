@@ -22,7 +22,8 @@ typedef struct {
 
 static idt_entry idt[256];
 
-static void idt_set_gate(u8 entry, u64 address, u8 ist, u8 type) {
+
+void idt_set_gate(u8 entry, u64 address, u8 ist, u8 type) {
     idt[entry] = (idt_entry){
         .offset_low = (u16)(address & 0xffff),
         .selector = 0x08,
@@ -33,6 +34,19 @@ static void idt_set_gate(u8 entry, u64 address, u8 ist, u8 type) {
         .reserved = 0
     };
 }
+
+
+void idt_reload(void) {
+    __asm__ volatile("cli");
+    
+    idtr_t idtr = {
+        .limit = sizeof(idt) - 1,
+        .base = (u64)idt
+    };
+    load_idt((u64)&idtr);
+    __asm__ volatile("sti");
+}
+
 
 void setup_execptions(void) {
     u64 stub_table_base = (u64)exception_stub_table;

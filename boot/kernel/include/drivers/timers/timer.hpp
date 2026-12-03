@@ -26,3 +26,4 @@ class Timer {
 
 
 void wait_ms(TimerSource& timer, u64 ms);
+extern "C" void sleep_ms(u64 ms);
