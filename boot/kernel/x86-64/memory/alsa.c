@@ -3,7 +3,7 @@
 
 
 void *snd_dma_dev_alloc(struct snd_dma_buffer *dmab, size_t size) {
-    void *buffer = dma_alloc_coherent(dmab->dev, size, dmab->addr, 0);
+    void *buffer = dma_alloc_coherent(dmab->dev.dev, size, &dmab->addr, 0);
 
     if (!buffer)
         return NULL;

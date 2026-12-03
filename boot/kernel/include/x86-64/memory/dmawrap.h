@@ -9,13 +9,6 @@ KERNEL_EXTERN_C_BEGIN
 #include <stddef.h>
 
 
-struct snd_pcm_runtime {
-    u8 *dma_area;
-    u64 dma_addr;   
-    u64 dma_bytes; 
-};
-
-
 struct device {
     u64 coherent_dma_mask;  
 };
@@ -26,7 +19,7 @@ typedef u32 gfp_t;
 
 
 /* Reserve a channel. Keep device_id valid until its reservation is removed. */
-int increase_wraps(u32 channel_number, char *device_id);
+int increase_wraps(u32 channel_number, char *device_id, u32 physical_address);
 /* Remove the oldest reservation whose device ID matches by string contents. */
 int decrease_warps(char *device_id);
 

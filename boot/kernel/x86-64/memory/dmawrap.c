@@ -92,8 +92,12 @@ int decrease_warps(char *device_id) {
 
 
 void *dma_alloc_coherent(struct device *dev, size_t size, dma_addr_t *dma_handle, gfp_t flags) {
+    if (size == 0)
+        return NULL;
+
+        
     dma_ret alloc = allocate_dma(size);
-    if (!(alloc.physical_address & dev->coherent_dma_mask))
+    if (alloc.physical_address & ~dev->coherent_dma_mask)
         return NULL;
 
     *dma_handle = alloc.physical_address;

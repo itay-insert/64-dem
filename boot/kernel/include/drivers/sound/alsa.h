@@ -24,6 +24,28 @@ struct snd_card {
     char longname[80];
 };
 
+struct snd_dma_buffer {
+    struct snd_dma_device dev;
+    unsigned char *area; /* CPU virtual address */
+    dma_addr_t addr;      /* Physical address for ISA DMA */
+    size_t bytes;         /* Allocated buffer size in bytes */
+};
+
+struct snd_pcm_str {
+    struct snd_pcm_substream *substream;
+};
+
+
+
+struct snd_pcm {
+    struct snd_card *card;
+    int device;                    /* PCM device number */
+    unsigned int info_flags;
+    char name[80];
+    struct snd_pcm_str streams[2]; /* 0 = playback, 1 = capture */
+    void *private_data;            /* SB16's struct snd_sb * */
+};
+
 
 struct snd_pcm_substream;
 typedef unsigned long snd_pcm_uframes_t;
@@ -62,26 +84,6 @@ struct snd_pcm_substream {
     unsigned int managed_buffer_alloc : 1;
 
     struct snd_pcm_substream *next;
-};
-
-struct snd_dma_buffer {
-    struct snd_dma_device dev;
-    unsigned char *area; /* CPU virtual address */
-    dma_addr_t addr;      /* Physical address for ISA DMA */
-    size_t bytes;         /* Allocated buffer size in bytes */
-};
-
-struct snd_pcm_str {
-    struct snd_pcm_substream *substream;
-};
-
-struct snd_pcm {
-    struct snd_card *card;
-    int device;                    /* PCM device number */
-    unsigned int info_flags;
-    char name[80];
-    struct snd_pcm_str streams[2]; /* 0 = playback, 1 = capture */
-    void *private_data;            /* SB16's struct snd_sb * */
 };
 
 
