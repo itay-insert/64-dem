@@ -8,6 +8,7 @@ extern "C" int hda_probe(struct pcidev *p);
 extern struct pcidev *dv;
 
 bool HDA_en = false;
+extern u8 current_hz;
 
 static constexpr u16 vendor_ids[] = {0x8086}; // Intel
 
@@ -117,7 +118,71 @@ bool HDA::poll_stop(void) {
     return true;
 }
 
+extern int cycles;
+extern int length;
+extern u64 index;
+extern void *hdabuffer;
+
+extern u64 buffer_size;
+
+extern void stream_hda(void);
 
 void HDA::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
+    current_hz = (u8)hz;
+
+    u64 pcm_bytes = length;
+    void *new_buffer = kmalloc(length);
+    memcpy(new_buffer, buffer, length);
+    if ((u64)buffer < 0xFFFF800000000000)
+        free(buffer, false);
+    else
+        kfree(buffer);
+
+    buffer = new_buffer;
+
+    if (mode == BIT8 && !stereo) {
+        // convert 8-bit samples to 16-bit
+        pcm_bytes = length * 4;
+        new_buffer = kmalloc(pcm_bytes);
+        u16 *f16 = (u16 *)new_buffer;
+        u8 *f8 = (u8 *)buffer;
+
+        for (u64 i = 0; i < length; i++) {
+            f16[2*i] = (f8[i] - 128) * 256;
+            f16[2*i+1] = (f8[i] - 128) * 256;
+        }
+
+        
+        kfree(buffer);
+
+        buffer = new_buffer;
+    } else if (!stereo && mode == BIT16) {
+        const u64 samples = length / sizeof(u16);
+        pcm_bytes = samples * 4;
+        new_buffer = kmalloc(pcm_bytes);
+        u16 *f16 = (u16 *)new_buffer;
+        u16 *of16 = (u16 *)buffer;
+
+        for (u64 i = 0; i < samples; i++) {
+            f16[2*i] = of16[i];
+            f16[2*i+1] = of16[i];
+        }
+
+        kfree(buffer);
+        buffer = new_buffer;
+    } else if (stereo && mode == BIT8) {
+        pcm_bytes = length * 2;
+        new_buffer = kmalloc(pcm_bytes);
+        u16 *f16 = (u16 *)new_buffer;
+        u8 *f8 = (u8 *)buffer;
+
+        for (u64 i = 0; i < length; i++) 
+            f16[i] = (f8[i] - 128) * 256;
+
+        kfree(buffer);
+        buffer = new_buffer;
+    }
+
+    cycles = (length + (buffer_size-1)) / buffer_size;
 
 }

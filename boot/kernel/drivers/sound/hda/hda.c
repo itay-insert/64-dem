@@ -1360,3 +1360,65 @@ void hda_remove(u32 bdf)
 
 
 struct pcidev *dv = NULL;
+
+u8 current_hz = 0;
+int cycles = 0;
+int length = 0;
+u64 index = 0;
+
+
+void *hdabuffer = NULL;
+
+u64 buffer_size = 4096;
+
+u16 formats[7] = {
+    0x0511,
+    0x4311,
+    0x0211,
+    0x4111,
+    0x0A11,
+    0x4011,
+    0x0011
+};
+
+
+#define SD_FMT 0x12
+
+static inline void set_hz(u8 hz, struct hda *h) {
+    h->fmt = formats[hz]; // use hz as an index
+
+    int sd = h->osd;
+    W16(h, sd + SD_FMT, h->fmt);
+
+    cmd(h, h->cad, h->dac[i], 0x200, h->fmt);
+}
+
+
+
+#define DIR_OUT 0
+#define DIR_IN 1
+
+
+
+
+void stream_hda(void) {
+    u32 united = PCI_BDF(dv);
+
+    struct hda *h;
+
+    for (int i = 0; i < nctrl; i++) {
+        if (PCI_BDF(ctrls[i]->pci) == united) {
+            struct hda *h = ctrls[i];
+            struct adev *a = &ctrls[i]->a;
+            parse_codec(h, h->cad);
+            u32 rates = param(h, h->dac[0], 0x0A);
+
+            if (rates & (1 << (6-current_hz))) {
+                set_hz((6-current_hz), struct hda *h);
+                hda_start(a, DIR_OUT);
+            } else {
+                printf("HDA %u:%u.%u: unsupported rate 0x%b\n", dv->bus, dv->device, dv->fn, current_hz);
+            }
+        }
+    }
+}
