@@ -7,6 +7,7 @@
 #include "drivers/display/vga.h"
 #include "drivers/pci/pci.h"
 #include "x86-64/memory/memory.h"
+#include "x86-64/memory/kmalloc.h"
 
 #define MAXAC       2
 #define NBDL        32
@@ -716,6 +717,7 @@ void ac97_poll(void) {
     else {
         outb(port + XCR, 0);
         streaming = false;
+        kfree(stream_buff);
     }
 }
 

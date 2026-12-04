@@ -1357,3 +1357,6 @@ void hda_remove(u32 bdf)
         return;
     }
 }
+
+
+struct pcidev *dv = NULL;

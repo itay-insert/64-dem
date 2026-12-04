@@ -235,6 +235,8 @@ QEMU_ARGS+=(
     -audiodev "$AUDIO_BACKEND,id=spk"
     -device sb16,audiodev=spk,iobase=0x220,irq=7,dma=1,dma16=5
     -device AC97,audiodev=spk
+    -device ich9-intel-hda,id=hda
+    -device hda-duplex,bus=hda.0,audiodev=spk
     -drive "format=raw,media=disk,file=$TEMP_DIR/disk.img"
     -monitor none
     -serial none

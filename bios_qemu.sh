@@ -154,6 +154,8 @@ if [[ "$RUN_QEMU" == true ]]; then
         -audiodev "$AUDIO_BACKEND,id=spk" \
         -device sb16,audiodev=spk,iobase=0x220,irq=7,dma=1,dma16=5 \
         -device AC97,audiodev=spk \
+        -device intel-hda,id=hda \
+        -device hda-duplex,bus=hda.0,audiodev=spk \
         -m 512M \
         -drive "format=raw,file=$IMAGE" \
         -global "VGA.vgamem_mb=2" \

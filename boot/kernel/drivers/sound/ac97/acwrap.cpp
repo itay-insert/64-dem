@@ -3,6 +3,7 @@
 #include "x86-64/memory/memory.h"
 #include "drivers/display/vga.h"
 #include "x86-64/memory/kmalloc.h"
+#include "x86-64/memory/malloc.h"
 
 extern struct pcidev *dev;
 bool ac97_en = false;
@@ -181,10 +182,19 @@ constexpr int sample_rate_hz(SampleRate rate) {
 
 void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
     u64 pcm_bytes = length;
+    void *new_buffer = kmalloc(length);
+    memcpy(new_buffer, buffer, length);
+    if ((u64)buffer < 0xFFFF800000000000)
+        free(buffer, false);
+    else
+        kfree(buffer);
+
+    buffer = new_buffer;
+
     if (mode == BIT8 && !stereo) {
         // convert 8-bit samples to 16-bit
         pcm_bytes = length * 4;
-        void *new_buffer = kmalloc(pcm_bytes);
+        new_buffer = kmalloc(pcm_bytes);
         u16 *f16 = (u16 *)new_buffer;
         u8 *f8 = (u8 *)buffer;
 
@@ -200,7 +210,7 @@ void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
     } else if (!stereo && mode == BIT16) {
         const u64 samples = length / sizeof(u16);
         pcm_bytes = samples * 4;
-        void *new_buffer = kmalloc(pcm_bytes);
+        new_buffer = kmalloc(pcm_bytes);
         u16 *f16 = (u16 *)new_buffer;
         u16 *of16 = (u16 *)buffer;
 
@@ -213,7 +223,7 @@ void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
         buffer = new_buffer;
     } else if (stereo && mode == BIT8) {
         pcm_bytes = length * 2;
-        void *new_buffer = kmalloc(pcm_bytes);
+        new_buffer = kmalloc(pcm_bytes);
         u16 *f16 = (u16 *)new_buffer;
         u8 *f8 = (u8 *)buffer;
 

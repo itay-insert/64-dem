@@ -521,11 +521,7 @@ extern "C" void SB_handler(void) {
             inb(io_base + ((current_mode == BIT8) ? DSP_READ_STATUS : DSP_IA));
         streaming = false;
         buffer_index = 0;
-        if ((u64)stream_buff < 0xFFFF800000000000ULL) 
-            free(stream_buff);
-        else 
-            kfree(stream_buff);
-
+        kfree(stream_buff);
         return;
     }
 
@@ -546,6 +542,14 @@ void SB16::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
         return;
 
     dma = (void *)sb16_dma.virtual_address;
+    void *new_buffer = kmalloc(length);
+    memcpy(new_buffer, buffer, length);
+    if ((u64)buffer < 0xFFFF800000000000)
+        free(buffer, false);
+    else
+        kfree(buffer);
+
+    buffer = new_buffer;
 
     if (mode == BIT8)
         buffer_size = 0xFFFF;
