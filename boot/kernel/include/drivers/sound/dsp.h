@@ -197,6 +197,25 @@ static inline void pci_intx(struct pcidev *p, u16 val) {
 
 #define DPF_PROCEN  0x08            /* stream format written with PROCEN off (APL quirk) */
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define ALIGN_UP(x, a) (((x) + (a) - 1) & ~((a) - 1))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+/* Additional option bits in demcb.opts. */
+#define OPT_HDAGPIO     (1u << 2)
+#define OPT_HDAIMM      (1u << 3)
+#define OPT_POSBUF      (1u << 4)
+
+/* Additional option bits in demcb.opts2. */
+#define OPT2_NODSP      (1u << 1)
+#define OPT2_DSP        (1u << 2)
+
+struct demcb {
+    u16 opts;
+    u16 opts2;
+};
+
 struct dspplat {
     const char *name;
     u8 gen, flags;

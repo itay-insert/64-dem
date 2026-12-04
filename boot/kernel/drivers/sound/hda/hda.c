@@ -4,11 +4,12 @@
    speaker and headphone pins to a DAC and from the input pins to an ADC; all output pins
    play the same stream, the speakers are muted while headphones are plugged in. */
 #include "x86-64/io.h"
+#include "x86-64/cpuid.h"
 #include "uint_definitions.h"
-#include "drivers/sound/ac97_internal.h"
-#include "drivers/display/vga.h"
 #include "drivers/pci/pci.h"
 #include "x86-64/memory/memory.h"
+#include "drivers/sound/dsp.h"
+
 
 
 #define MAXHDA      8
@@ -71,6 +72,112 @@
 #define NPERIOD     32
 #define RINGSIZE    (PERIOD * 2 * NPERIOD)
 
+/* Sound engine constants used by the imported AC'97 codec code. */
+#define MX_MASTER       0
+#define MX_INGAIN       1
+#define MX_CD           2
+#define MX_LINE         3
+#define MX_MUTE         4
+#define MX_COUNT        5
+
+#define AS_MIC          0
+#define AS_LINE         1
+#define AS_CD           2
+#define AS_AUX          3
+#define AS_MIX          4
+
+#define WINAC_OUT       (1u << 0)
+#define WINAC_IN        (1u << 1)
+
+/* Standalone-kernel defaults for the imported driver options. */
+#define OPT_INVEAPD     (1u << 0)
+#define OPT_NOGENERIC   (1u << 1)
+#define OPT2_NOTPVOL    (1u << 0)
+#define PM_DOS          1
+#define PCI_BDF(p)      (((u32)(p)->bus << 8) | ((u32)(p)->dev << 3) | (p)->fn)
+
+struct adev;
+
+struct adevops {
+    int (*start)(struct adev *a, int dir);          /* hardware ring of out (0) / in (1) running */
+    void (*stop)(struct adev *a, int dir);
+    u32 (*pos)(struct adev *a, int dir);            /* DMA position, bytes into the ring */
+    void (*set_vol)(struct adev *a, int ctl, u32 lr);   /* MX_*: 0..65535 left | right << 16 */
+    void (*set_src)(struct adev *a, int src);       /* AS_* input source */
+    void (*poll)(struct adev *a);                   /* periodic work (jack sense, USB) */
+    void (*shutdown)(struct adev *a);
+    void (*midi)(struct adev *a, const u8 *msg, int len);   /* USB MIDI out */
+};
+
+struct ahw {                    /* one direction: hardware ring, 16-bit stereo */
+    u8 *buf;
+    u32 size;                   /* bytes, multiple of the period */
+    u32 period;                 /* bytes per period */
+    u32 rate;
+    u32 fill;                   /* out: bytes written ahead (total); in: bytes taken (total) */
+    u32 hwtotal;                /* bytes the device has played / captured (total) */
+    u32 lastpos;
+    u8 running;
+    u8 present;
+    u8 users;                   /* open streams */
+    u8 noflush;                 /* DMA is cache coherent */
+    u32 idle;                   /* plat_ms() when it became idle, 0 busy */
+    u32 late;                   /* times the device played data we had not written yet */
+    u32 zeroed;                 /* out: silence written up to here (total), ahead of fill */
+    u32 latms;                  /* out: how far ahead to mix (ms), 0: the default of the platform */
+    u32 adapt;                  /* out: ms added to the default after the device ran dry */
+};
+
+#define MAXADEV     8           /* sound devices of the engine */
+
+struct adev {
+    struct adevops *ops;
+    void *priv;
+    int index;                  /* device number seen by WINSOUND.DRV */
+    u8 type;                    /* AT_* */
+    u8 caps;                    /* WINAC_* */
+    u8 insrcs;                  /* AS_* bits available */
+    u8 insrc;
+    u16 vid, pid;
+    char name[48];
+    struct ahw out, in;
+    u32 vol[MX_COUNT];          /* MX_*: left | right << 16 */
+    u8 hwvol;                   /* MX_MASTER is done by the hardware */
+    u8 mute;                    /* MX_MUTE: master muted */
+    u8 gone;                    /* removed (USB): streams stay, nothing is played */
+    u8 midiout;                 /* USB MIDI */
+    u8 irq;                     /* the controller's interrupt line (0xFF none) */
+    u16 pcivid, pcidid;         /* the controller */
+    u16 loc;                    /* PCI bus << 8 | device << 3 | function, 0xFFFF none */
+    u8 hidden;                  /* internal (the sound bridge to WINUSB): not listed to Windows */
+    u8 cad1;                    /* HD Audio: codec address + 1 (its devnode in Windows 95/98/ME), 0 other */
+    u16 usbid;                  /* USB: the device id (its devnode in Windows 95/98/ME), 0 other */
+};
+
+#define AT_HDA  1
+#define AT_AC97 2
+#define AT_USB  3
+#define AT_ENS  4               /* Ensoniq AudioPCI family */
+#define AT_EMU  5               /* Creative EMU10K1 / EMU10K2 */
+
+/* HD Audio codec function groups for the Plug and Play enumerator. */
+struct afunc {
+    u8 kind;                    /* AF_* */
+    u8 index;                   /* HD Audio codec address, DSP device number */
+    u8 hasdev;                  /* a sound device of the engine plays / records through it */
+    u8 rsv;
+    u32 vendev;                 /* HD Audio: codec vendor << 16 | device */
+    u32 subsys;                 /* HD Audio: subsystem id */
+    u32 rev;                    /* HD Audio: revision id */
+    char name[48];              /* chip or device name */
+};
+#define AF_HDA_AUDIO    1       /* HD Audio codec with analog outputs */
+#define AF_HDA_HDMI     2       /* HD Audio codec with HDMI / DisplayPort outputs only */
+#define AF_HDA_MODEM    3       /* HD Audio modem function group */
+#define AF_HDA_OTHER    4       /* other HD Audio audio function group */
+
+
+
 struct hwid {
     u32 caps, pincap, cfg, ampin, ampout;
     u8 type, nconn;
@@ -102,8 +209,6 @@ struct hda {
     u32 *posbuf;
     u8 useposbuf;
     u16 fmt;
-    struct dsp *dsp;            /* Intel DSP of the controller (SST / SOF) */
-    struct dspep *dspep[2];     /* the codec's streams through the DSP (/DSP) */
     u8 ncodec;                  /* codecs on the link (Plug and Play enumerator) */
     u8 started;                 /* the sound device is registered */
     struct hcodec { u8 cad, kind; u32 vid, sub, rev; } codec[15];
@@ -122,6 +227,9 @@ static int nctrl;
 static inline void mdelay(u32 ms) {
     sleep_ms(ms);
 }
+
+
+static struct demcb hda_options;
 
 static int wait16(struct hda *h, int o, u16 mask, u16 val, u32 ms)
 {
@@ -161,13 +269,13 @@ static u32 cmd_corb(struct hda *h, u32 v, u32 tmo)
     u16 wp;
     wp = (u16)(((R16(h, CORBWP) & 0xFF) + 1) % h->corbn);
     h->corb[wp] = v;
-    if (!h->a.out.noflush) aeng_flush_dma(&h->corb[wp], 4);
+    if (!h->a.out.noflush) flush_dma(&h->corb[wp], 4);
     W16(h, CORBWP, wp);
     t0 = plat_ms();
     for (;;) {
         if ((R16(h, RIRBWP) & 0xFF) != h->rp) {
             h->rp = (u16)((h->rp + 1) % h->rirbn);
-            if (!h->a.out.noflush) aeng_flush_dma(&h->rirb[h->rp * 2], 8);
+            if (!h->a.out.noflush) flush_dma(&h->rirb[h->rp * 2], 8);
             resp = h->rirb[h->rp * 2];
             if (h->rirb[h->rp * 2 + 1] & 0x10) continue;       /* unsolicited */
             W8(h, RIRBSTS, 5);
@@ -589,7 +697,7 @@ static int parse_codec(struct hda *h, int cad)
     {
         u32 ngpio = param(h, h->afg, 0x11) & 0xFF, all = ngpio >= 4 ? 0x0F : (1UL << ngpio) - 1;
         u32 m = realtek_init(h) & all;
-        if (cb->opts & OPT_HDAGPIO) m = all;
+        if (hda_options.opts & OPT_HDAGPIO) m = all;
         if (m) {
             cmd(h, VERB(h, h->afg, 0x716, m));          /* GPIO enable */
             cmd(h, VERB(h, h->afg, 0x717, m));          /* direction: out */
@@ -740,7 +848,6 @@ static void hda_poll(struct adev *a)
 {
     struct hda *h = a->priv;
     int i, hp = 0, any = 0;
-    if (h->dsp) dsp_poll_all();
     if (plat_ms() - h->hp_time < 300) return;
     h->hp_time = plat_ms();
     for (i = 0; i < h->nopin; i++) {
@@ -774,30 +881,17 @@ static int hda_start(struct adev *a, int dir)
 {
     struct hda *h = a->priv;
     struct ahw *hw = dir ? &a->in : &a->out;
-    int sd = dir ? h->isd : h->osd, o = SD(sd), i, n = (int)(hw->size / hw->period), tag = dir ? 2 : 1;
+    int sd = dir ? h->isd : h->osd, o = SD(sd), i, n, tag = dir ? 2 : 1;
     u32 *b = h->bdl[dir];
-    if (h->dspep[dir]) {
-        /* through the DSP: host DMA into the firmware, link DMA to the codec */
-        if (dsp_hda_start(h->dspep[dir], hw, &tag)) return -1;
-        if (dir) {
-            cmd(h, VERB4(h, h->adc, 0x2, h->fmt));
-            cmd(h, VERB(h, h->adc, 0x706, tag << 4));
-        } else {
-            for (i = 0; i < h->ndac; i++) {
-                cmd(h, VERB4(h, h->dac[i], 0x2, h->fmt));
-                cmd(h, VERB(h, h->dac[i], 0x706, tag << 4));
-            }
-        }
-        return 0;
-    }
-    if (sd < 0 || sd_reset(h, sd)) return -1;
+    if (sd < 0 || !hw->present || sd_reset(h, sd)) return -1;
+    n = (int)(hw->size / hw->period);
     for (i = 0; i < n; i++) {
         b[i * 4] = vphys(hw->buf + (u32)i * hw->period);
         b[i * 4 + 1] = 0;
         b[i * 4 + 2] = hw->period;
         b[i * 4 + 3] = 1;
     }
-    if (!a->out.noflush) aeng_flush_dma(b, (u32)n * 16);
+    if (!a->out.noflush) flush_dma(b, (u32)n * 16);
     W32(h, o + SDCBL, hw->size);
     W16(h, o + SDLVI, n - 1);
     W16(h, o + SDFMT, h->fmt);
@@ -822,13 +916,9 @@ static void hda_stop(struct adev *a, int dir)
 {
     struct hda *h = a->priv;
     int sd = dir ? h->isd : h->osd, i;
-    if (h->dspep[dir]) {
-        dsp_hda_stop(h->dspep[dir]);
-    } else {
-        if (sd < 0) return;
-        W8(h, SD(sd) + SDCTL, R8(h, SD(sd) + SDCTL) & ~2);
-        wait16(h, SD(sd) + SDCTL, 2, 0, 20);
-    }
+    if (sd < 0) return;
+    W8(h, SD(sd) + SDCTL, R8(h, SD(sd) + SDCTL) & ~2);
+    wait16(h, SD(sd) + SDCTL, 2, 0, 20);
     if (dir) cmd(h, VERB(h, h->adc, 0x706, 0));
     else for (i = 0; i < h->ndac; i++) cmd(h, VERB(h, h->dac[i], 0x706, 0));
 }
@@ -837,24 +927,32 @@ static u32 hda_pos(struct adev *a, int dir)
 {
     struct hda *h = a->priv;
     int sd = dir ? h->isd : h->osd;
-    if (h->dspep[dir]) return dsp_hda_pos(h->dspep[dir]);
+    if (sd < 0) return 0;
     if (h->useposbuf) {
-        if (!a->out.noflush) aeng_flush_dma(&h->posbuf[sd * 2], 4);
+        if (!a->out.noflush) flush_dma(&h->posbuf[sd * 2], 4);
         return h->posbuf[sd * 2];
     }
     return R32(h, SD(sd) + SDLPIB);
 }
 
+static void hda_quiesce(struct hda *h)
+{
+    u16 gcap = R16(h, GCAP);
+    int n = ((gcap >> 8) & 15) + ((gcap >> 12) & 15) + ((gcap >> 3) & 31), i;
+    u32 t0;
+
+    W32(h, INTCTL, 0);
+    corb_stop(h);
+    for (i = 0; i < n && i < 30; i++) W8(h, SD(i), (u8)(R8(h, SD(i)) & ~0x1E));
+    t0 = plat_ms();
+    for (i = 0; i < n && i < 30; i++)
+        while ((R8(h, SD(i)) & 2) && plat_ms() - t0 < 5) ;
+    W32(h, DPLBASE, 0);
+}
+
 static void hda_shutdown(struct adev *a)
 {
-    struct hda *h = a->priv;
-    corb_stop(h);
-    W32(h, DPLBASE, 0);
-    if (h->dsp) {
-        dsp_detach(h->dsp);
-        h->dsp = NULL;
-        h->dspep[0] = h->dspep[1] = NULL;
-    }
+    hda_quiesce(a->priv);
 }
 
 static struct adevops hda_ops = { hda_start, hda_stop, hda_pos, set_vol, set_src, hda_poll, hda_shutdown };
@@ -922,20 +1020,7 @@ static int link_reset(struct hda *h)
         cg = pci_rd32(h->pci.bus, h->pci.dev, h->pci.fn, 0x48);
         pci_wr32(h->pci.bus, h->pci.dev, h->pci.fn, 0x48, cg & ~0x40UL);     /* MISCBDCGE off */
     }
-    corb_stop(h);
-    {
-        /* streams and the position buffer still running from before a warm restart (DOS,
-           Windows) stop before the reset: their DMA would go on writing into memory */
-        u16 gcap = R16(h, GCAP);
-        int n = ((gcap >> 8) & 15) + ((gcap >> 12) & 15) + ((gcap >> 3) & 31), i;
-        u32 t0;
-        W32(h, INTCTL, 0);
-        for (i = 0; i < n && i < 30; i++) W8(h, SD(i), (u8)(R8(h, SD(i)) & ~0x1E));
-        t0 = plat_ms();
-        for (i = 0; i < n && i < 30; i++)
-            while ((R8(h, SD(i)) & 2) && plat_ms() - t0 < 5) ;
-        W32(h, DPLBASE, 0);
-    }
+    hda_quiesce(h);
     W16(h, STATESTS, 0x7FFF);
     W32(h, GCTL, R32(h, GCTL) & ~1UL);
     {
@@ -967,8 +1052,8 @@ static void corb_setup(struct hda *h)
     memset(h->corb, 0, 1024);
     memset(h->rirb, 0, 2048);
     if (!h->a.out.noflush) {
-        aeng_flush_dma(h->corb, 1024);
-        aeng_flush_dma(h->rirb, 2048);
+        flush_dma(h->corb, 1024);
+        flush_dma(h->rirb, 2048);
     }
     W8(h, CORBSIZE, (cs & ~3) | (h->corbn == 256 ? 2 : h->corbn == 16 ? 1 : 0));
     W8(h, RIRBSIZE, (rs & ~3) | (h->rirbn == 256 ? 2 : h->rirbn == 16 ? 1 : 0));
@@ -995,7 +1080,7 @@ static void alloc_ring(struct ahw *hw, u8 *buf, u32 rate)
 {
     u8 nf = hw->noflush;
     hw->buf = buf;
-    hw->period = plat_mode == PM_DOS ? PERIOD * 2 : PERIOD;     /* DOS: polled every 55 ms */
+    hw->period = PERIOD;     /* DOS: polled every 55 ms */
     hw->size = hw->period * NPERIOD;
     hw->rate = rate;
     hw->present = 1;
@@ -1030,8 +1115,10 @@ static u16 find_codecs(struct hda *h)
             h->tmo = 0;
             if (ans) {
                 if (tries || guess || pass)
-                    printf("hda: %u:%u.%u codecs %u answer%s%s\n", h->pci.bus, h->pci.dev, h->pci.fn, ans,
-                            tries ? " after another link reset" : "", h->imm ? " (immediate commands)" : "");
+                    printf("hda: %u:%u.%u codecs %u answer%s%s\n",
+                           (unsigned int)h->pci.bus, (unsigned int)h->pci.dev, (unsigned int)h->pci.fn,
+                           (unsigned int)ans, tries ? " after another link reset" : "",
+                           h->imm ? " (immediate commands)" : "");
                 return ans;
             }
             if (h->imm) break;
@@ -1039,10 +1126,12 @@ static u16 find_codecs(struct hda *h)
             corb_stop(h);
             h->imm = 1;
         }
-        if (h->imm && !(cb->opts & OPT_HDAIMM)) h->imm = 0;
+        if (h->imm && !(hda_options.opts & OPT_HDAIMM)) h->imm = 0;
         if (tries + 1 >= ntry || (!st && tries)) break;
-        if (st) printf("hda: %u:%u.%u codecs %u do not answer, link reset again\n", h->pci.bus,
-                        h->pci.dev, h->pci.fn, st);
+        if (st)
+            printf("hda: %u:%u.%u codecs %u do not answer, link reset again\n",
+                   (unsigned int)h->pci.bus, (unsigned int)h->pci.dev, (unsigned int)h->pci.fn,
+                   (unsigned int)st);
         sleep_ms(st ? 100 : 20);
         if (link_reset(h)) break;
         W32(h, INTCTL, 0);
@@ -1051,16 +1140,31 @@ static u16 find_codecs(struct hda *h)
     return 0;
 }
 
+static void hda_free(struct hda *h)
+{
+    if (h->ringbuf[1]) dma_free(h->ringbuf[1]);
+    if (h->ringbuf[0]) dma_free(h->ringbuf[0]);
+    if (h->bdl[1]) dma_free(h->bdl[1]);
+    if (h->bdl[0]) dma_free(h->bdl[0]);
+    if (h->posbuf) dma_free(h->posbuf);
+    if (h->rirb) dma_free(h->rirb);
+    if (h->corb) dma_free(h->corb);
+    dma_free(h);
+}
+
 int hda_probe(struct pcidev *p)
 {
     struct hda *h;
-    u32 phys = pci_bar_mem(p, 0, NULL), rates;
+    pci_address_t address = {0, p->bus, p->dev, p->fn};
+    pci_bar_t bar;
+    u32 rates, features[2];
     u8 *r;
     u16 st;
     int cad, ok = -1;
-    if (!phys) return -1;
-    pci_enable(p, 1, 0, 1);
-    r = plat_mmio(phys, 0x4000);
+    if (pci_read_bar(address, 0, 0, &bar) != PCI_STATUS_SUCCESS ||
+        bar.type != PCI_BAR_MEMORY || !bar.address) return -1;
+    pci_enable(&address, 1, 0, 1);
+    r = plat_mmio(bar.address, 0x4000);
     if (!r || io_inb((u64)(r + VMAJ), MMIO) != 1) return -1;  /* not HDA registers (e.g. AC'97 in 04/01) */
     /* the DOS core probes again after Windows: same controller, same memory */
     for (cad = 0; cad < nctrl && PCI_BDF(&ctrls[cad]->pci) != PCI_BDF(p); cad++) ;
@@ -1082,12 +1186,7 @@ int hda_probe(struct pcidev *p)
         h->bdl[0] = dma_alloc((16 * 64 + (128UL - 1)) & ~(128UL - 1));
         h->bdl[1] = dma_alloc((16 * 64 + (128UL - 1)) & ~(128UL - 1));
         if (!h->corb || !h->rirb || !h->posbuf || !h->bdl[0] || !h->bdl[1]) {
-            if (h->bdl[1]) dma_free(h->bdl[1]);
-            if (h->bdl[0]) dma_free(h->bdl[0]);
-            if (h->posbuf) dma_free(h->posbuf);
-            if (h->rirb) dma_free(h->rirb);
-            if (h->corb) dma_free(h->corb);
-            dma_free(h);
+            hda_free(h);
             return -1;
         }
         ctrls[nctrl++] = h;
@@ -1095,16 +1194,17 @@ int hda_probe(struct pcidev *p)
     h->pci = *p;
     cad = 0;
     h->r = r;
-    /* snooping set up, and with CLFLUSH the buffers are written back anyway: AMD SB600-SB900
-       and Ryzen controllers loop old data now and then despite snooping (as WDMHDA found) */
-    h->a.out.noflush = h->a.in.noflush = (u8)(snoop_setup(p) && !(cpu_features() & (1UL << 19)));
+    /* cpu_model stores CPUID leaf 1 ECX and EDX. EDX bit 19 reports CLFLUSH support. */
+    cpu_model((u64)features);
+    h->a.out.noflush = h->a.in.noflush = (u8)(snoop_setup(p) && !(features[1] & (1u << 19)));
     if (link_reset(h)) {
-        kprintf("hda: %02x:%02x.%u link reset failed\n", p->bus, p->dev, p->fn);
+        printf("hda: %u:%u.%u link reset failed\n",
+               (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
         return -1;
     }
     W32(h, INTCTL, 0);
     corb_setup(h);
-    if (cb->opts & OPT_HDAIMM) {
+    if (hda_options.opts & OPT_HDAIMM) {
         corb_stop(h);
         h->imm = 1;
     }
@@ -1114,13 +1214,15 @@ int hda_probe(struct pcidev *p)
         int iss = (gcap >> 8) & 0xF, oss = (gcap >> 12) & 0xF;
         h->osd = oss ? iss : -1;
         h->isd = iss ? 0 : -1;
-        kprintf("hda: %02x:%02x.%u %04x:%04x, codecs %04x, %d in / %d out streams\n", p->bus, p->dev, p->fn,
-                p->vendor, p->device, st, iss, oss);
+        printf("hda: %u:%u.%u %u:%u, codecs %u, %u in / %u out streams\n",
+               (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn,
+               (unsigned int)p->vendor, (unsigned int)p->device, (unsigned int)st,
+               (unsigned int)iss, (unsigned int)oss);
     }
     memset(h->posbuf, 0, 256);
     W32(h, DPLBASE, vphys(h->posbuf) | 1);
     W32(h, DPUBASE, 0);
-    h->useposbuf = p->vendor == 0x1106 || (cb->opts & OPT_POSBUF);
+    h->useposbuf = p->vendor == 0x1106 || (hda_options.opts & OPT_POSBUF);
     h->ncodec = 0;
     h->started = 0;
     for (cad = 0; cad < 15; cad++) {
@@ -1150,9 +1252,11 @@ int hda_probe(struct pcidev *p)
         memset(h->srclen, 0, sizeof(h->srclen));
         ok = parse_codec(h, cad);
         hc->kind = (u8)(ok ? codec_kind(h, cad) : AF_HDA_AUDIO);
-        kprintf("hda: codec %d %08lx: %s, %d output pin(s), %d DAC(s)%s\n", cad, vid,
-                ok ? (hc->kind == AF_HDA_HDMI ? "HDMI / DisplayPort" : hc->kind == AF_HDA_MODEM ? "modem" :
-                      "no analog output") : "analog", h->nopin, h->ndac, h->adc ? ", ADC" : "");
+        printf("hda: codec %u %u: %s, %u output pin(s), %u DAC(s)%s\n",
+               (unsigned int)cad, (unsigned int)vid,
+               ok ? (hc->kind == AF_HDA_HDMI ? "HDMI / DisplayPort" : hc->kind == AF_HDA_MODEM ? "modem" :
+                     "no analog output") : "analog",
+               (unsigned int)h->nopin, (unsigned int)h->ndac, h->adc ? ", ADC" : "");
         if (!ok) {
             h->a.vid = (u16)(vid >> 16);
             h->a.pid = (u16)vid;
@@ -1163,33 +1267,21 @@ int hda_probe(struct pcidev *p)
         for (cad = 0; cad < h->ncodec && h->codec[cad].kind != AF_HDA_AUDIO; cad++) ;
         if (cad < h->ncodec) h->cad = h->codec[cad].cad;
     }
-    /* Intel audio DSP (SST / SOF): started when the machine has I2S codecs, digital
-       microphones or SoundWire (NHLT / ACPI), when there is no HD Audio codec, or with /DSP */
-    if (h->dsp) {
-        dsp_detach(h->dsp);
-        h->dsp = NULL;
-    }
-    h->dspep[0] = h->dspep[1] = NULL;
-    if (dsp_platform(p->vendor, p->device) && !(cb->opts2 & OPT2_NODSP) &&
-        (ok || (cb->opts2 & OPT2_DSP) || dsp_wanted())) {
-        h->dsp = dsp_attach(p, r, !ok);
-        if (h->dsp && !ok && (cb->opts2 & OPT2_DSP)) {
-            h->dspep[0] = dspdev_hda_ep(h->dsp, 0);
-            if (h->adc) h->dspep[1] = dspdev_hda_ep(h->dsp, 1);
-        }
-    }
     if (ok || h->osd < 0) {
-        if (!st && p->vendor == 0x8086 && (p->sub == 1 || p->sub == 0x80) && !h->dsp)
-            kprintf("hda: %02x:%02x.%u Intel DSP (SST/SOF) function without HD Audio codecs and without a\n"
-                    "hda: working DSP firmware: set the BIOS audio mode to HD Audio (legacy) if the machine\n"
-                    "hda: offers it, or put the firmware files next to the driver\n", p->bus, p->dev, p->fn);
-        return h->dsp ? 0 : -1;
+        if (!st && p->vendor == 0x8086 && (p->sub == 1 || p->sub == 0x80))
+            printf("hda: %u:%u.%u Intel DSP controller has no HD Audio codecs\n",
+                   (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
+        hda_quiesce(h);
+        return -1;
     }
     /* the sound buffers only for a controller with an analog codec (graphics cards' HDMI
        controllers come first in bus order and must not use up memory) */
     if (!h->ringbuf[0]) h->ringbuf[0] = dma_alloc((RINGSIZE + (4096UL - 1)) & ~(4096UL - 1));
     if (!h->ringbuf[1]) h->ringbuf[1] = dma_alloc((RINGSIZE + (4096UL - 1)) & ~(4096UL - 1));
-    if (!h->ringbuf[0] || !h->ringbuf[1]) return -1;
+    if (!h->ringbuf[0] || !h->ringbuf[1]) {
+        hda_quiesce(h);
+        return -1;
+    }
     rates = param(h, h->dac[0], 0x0A);
     if (!rates) rates = param(h, h->afg, 0x0A);
     if ((rates & 0x40) || !(rates & 0x20)) {
@@ -1209,7 +1301,7 @@ int hda_probe(struct pcidev *p)
     h->a.priv = h;
     h->a.type = AT_HDA;
     h->a.hwvol = (u8)(h->nvol != 0);
-    codec_name(((u32)h->a.vid << 16) | h->a.pid, h->a.name, sizeof(h->a.name));
+    strcpy(h->a.name, "HD Audio");
     h->a.irq = h->pci.irq;
     h->a.pcivid = h->pci.vendor;
     h->a.pcidid = h->pci.device;
@@ -1225,7 +1317,7 @@ int hda_probe(struct pcidev *p)
     return 0;
 }
 
-/* the codecs of a controller (and its DSP's devices) for the Plug and Play enumerator */
+/* List the controller's codecs for the Plug and Play enumerator. */
 int hda_functions(u32 bdf, struct afunc *out, int max)
 {
     int i, k, n = 0;
@@ -1241,9 +1333,8 @@ int hda_functions(u32 bdf, struct afunc *out, int max)
             f->subsys = h->codec[k].sub;
             f->rev = h->codec[k].rev;
             f->hasdev = (u8)(h->started && f->kind == AF_HDA_AUDIO && h->codec[k].cad == h->cad && !h->a.gone);
-            codec_name(f->vendev, f->name, sizeof(f->name));
+            strcpy(f->name, "HD Audio codec");
         }
-        if (h->dsp) n += dsp_functions(h->dsp, out + n, max - n);
         break;
     }
     return n;
@@ -1251,12 +1342,18 @@ int hda_functions(u32 bdf, struct afunc *out, int max)
 
 void hda_remove(u32 bdf)
 {
-    int i;
-    dsp_remove(bdf);
-    for (i = 0; i < nctrl; i++)
-        if (PCI_BDF(&ctrls[i]->pci) == bdf) {
-            ctrls[i]->dsp = NULL;                   /* detached by dsp_remove */
-            ctrls[i]->dspep[0] = ctrls[i]->dspep[1] = NULL;
-            aeng_remove(&ctrls[i]->a);
-        }
+    for (int i = 0; i < nctrl; i++) {
+        struct hda *h = ctrls[i];
+        if (PCI_BDF(&h->pci) != bdf) continue;
+
+        pci_address_t address = {0, h->pci.bus, h->pci.dev, h->pci.fn};
+        if (pci_read16(address, 0) != 0xffff) hda_quiesce(h);
+        int status = pci_disable_bus_mastering(address);
+        if (status != PCI_STATUS_SUCCESS && status != PCI_STATUS_NOT_PRESENT) return;
+
+        ctrls[i] = ctrls[--nctrl];
+        ctrls[nctrl] = NULL;
+        hda_free(h);
+        return;
+    }
 }
