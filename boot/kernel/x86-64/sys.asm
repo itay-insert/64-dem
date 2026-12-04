@@ -51,6 +51,8 @@ extern timer_read
 extern restore_stdout
 extern set_timeout
 extern get_max_ticks
+extern stream
+extern poll_stop
 
 extern sys_exit
 
@@ -501,6 +503,21 @@ jne skip_timeout
 call set_timeout ; syscall to clear input buffers and set the input timeout
 jmp exit
 skip_timeout:
+
+
+cmp rax, 9
+jne skip_poll
+call poll_stop
+jmp exit
+skip_poll:
+
+
+cmp rax, 10
+jne skip_stream
+mov rcx, r10
+call stream
+jmp exit
+skip_stream:
 
 exit:
 

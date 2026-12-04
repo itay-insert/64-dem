@@ -41,6 +41,8 @@ global timer_read
 global restore_stdout
 global set_timeout
 global get_max_ticks
+global stop_poll
+global stream
 
 
 kprintf:
@@ -240,5 +242,16 @@ set_timeout:
 
 get_max_ticks:
     mov rax, 0x300000004
+    syscall
+    ret
+
+stop_poll:
+    mov rax, 0x900000000
+    syscall
+    ret
+
+stream:
+    mov r10, rcx
+    mov rax, 0xA00000000
     syscall
     ret

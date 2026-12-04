@@ -401,20 +401,7 @@ extern "C" void kernel_main(BOOT_INFO64 *info64, BOOT_INFO32 *info32, u64 stack,
     path = fat32.open_path("/SHELL/");
 
     if (path.status) {
-
-        u64 file_handle = fat32.open_file_by_index(path.index, "SONGB   WAV");
-
-        if (file_handle != 0xFFFFFFFF) {
-            u64 size = fat32.get_filesize(file_handle);
-            void *buffer = kmalloc(size);
-            memset(buffer, 0, size);
-            fat32.read_file(file_handle, 0, size, buffer);
-            fat32.close_file(file_handle);
-            sdev->stream(SampleRate::Hz8000, BIT8, false, buffer, size);
-        }
-
-
-        file_handle = fat32.open_file_by_index(path.index, "CMD     ELF");
+        u64 file_handle = fat32.open_file_by_index(path.index, "CMD     ELF");
         if (file_handle != 0xFFFFFFFF) {
             StartProccess(file_handle, &fat32, 0);
         }

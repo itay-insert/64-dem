@@ -18,6 +18,7 @@ class SB16 : public SoundDevice {
 
     public:
         void stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) override;
+        bool poll_stop(void) override;
         SB16();
 };
 

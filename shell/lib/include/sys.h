@@ -60,6 +60,8 @@ u64 timer_read();
 void restore_stdout(void);
 void set_timeout(void);
 u64 get_max_ticks(void);
+bool stop_poll(void);
+void stream(u8 hz, u8 mode, bool stereo, void *buffer, u64 length);
 
 
 KERNEL_EXTERN_C_END

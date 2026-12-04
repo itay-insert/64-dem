@@ -23,6 +23,7 @@ class SoundDevice {
         char vendor[5];
         bool found;
         virtual void stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) = 0;
+        virtual bool poll_stop(void) = 0;
 };
 
 

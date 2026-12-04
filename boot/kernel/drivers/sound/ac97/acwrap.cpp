@@ -193,6 +193,7 @@ void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
             f16[2*i+1] = (f8[i] - 128) * 256;
         }
 
+        
         kfree(buffer);
 
         buffer = new_buffer;
@@ -228,3 +229,11 @@ void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
     return;
 }
 
+extern bool streaming;
+
+bool AC97::poll_stop(void) {
+    if (!streaming)
+        return true;
+    else
+        return false;
+}
