@@ -353,6 +353,8 @@ extern "C" void kernel_main(BOOT_INFO64 *info64, BOOT_INFO32 *info32, u64 stack,
 #endif
 
 
+    sound_init();
+    
     printf("\n");
     printf("Current timer tick is: %lx\n", timer.Src->read());
     printf("KernelStart = 0x%lx  KernelEntry = 0x%lx  KernelEnd = 0x%lx\nFramebuffer_base = 0x%lx  Local_APIC = 0x%lx  IO_APIC = 0x%lx\n",
@@ -399,7 +401,6 @@ extern "C" void kernel_main(BOOT_INFO64 *info64, BOOT_INFO32 *info32, u64 stack,
     path = fat32.open_path("/SHELL/");
 
     if (path.status) {
-        sound_init();
 
         u64 file_handle = fat32.open_file_by_index(path.index, "SONGB   WAV");
 

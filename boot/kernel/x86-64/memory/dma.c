@@ -262,11 +262,14 @@ void flush_dma(void *ptr, u64 size) {
 
 
 u64 vphys(void *buffer) {
-    PAGING_LOOKUP_DESCRIPTOR lookup = paging_lookup((u64)buffer, KernelPML4);
+    u64 offset = ((u64)buffer & 0xFFF);
+    u64 page_addr = ((u64)buffer & ~0xFFF);
+
+    PAGING_LOOKUP_DESCRIPTOR lookup = paging_lookup(page_addr, KernelPML4);
     if (lookup.status != 0)
         return 1;
 
-    return lookup.physical_address;
+    return (lookup.physical_address+offset);
 }
 
 

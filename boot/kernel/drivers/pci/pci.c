@@ -10,6 +10,8 @@
 #include "drivers/pci/pci_names.h"
 #include "drivers/dev.h"
 #include "drivers/devices.h"
+#include "x86-64/lowlevel.h"
+
 
 #define PCI_MAX_ECAM_REGIONS 32
 #define PCI_CONFIG_LEGACY_SIZE 256
@@ -630,3 +632,6 @@ void pci_enable(pci_address_t *p, int mem, int io, int master) {
     c &= ~0x0400;   /* INTx enabled */
     pci_write16(*p, 4, c);
 }
+
+
+

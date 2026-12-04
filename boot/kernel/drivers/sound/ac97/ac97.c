@@ -592,23 +592,28 @@ int ac97_probe(struct pcidev *p)
     c->nabm = (u16)pci_bar_io(p, 1);
     if (!c->nam || (kind < K_VIA && !c->nabm)) return -1;
     if (kind >= K_VIA ? via_link(c) : ich_link(c)) {
-        printf("ac97: %u:%u.%u %s: codec not ready\n", p->bus, p->dev, p->fn, kn[kind]);
+        printf("ac97: %u:%u.%u %s: codec not ready\n",
+               (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn, kn[kind]);
         return -1;
     }
 
     c->a.priv = c;
     if (codec_init(c)) {
         if (c->coff || kind != K_ICH || !(inl((u16)(c->nabm + GLOB_STA)) & 0x200)) {
-            printf("ac97: %u:%u.%u no codec\n", p->bus, p->dev, p->fn);
+            printf("ac97: %u:%u.%u no codec\n",
+                   (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
             return -1;
         }
         c->coff = 0x80;             /* the primary is a modem codec or absent */
         if (codec_init(c)) {
-            printf("ac97: %u:%u.%u no audio codec\n", p->bus, p->dev, p->fn);
+            printf("ac97: %u:%u.%u no audio codec\n",
+                   (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
             return -1;
         }
     }
-    if (c->coff) printf("ac97: %u:%u.%u audio codec is the secondary codec\n", p->bus, p->dev, p->fn);
+    if (c->coff)
+        printf("ac97: %u:%u.%u audio codec is the secondary codec\n",
+               (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
     if (pci_read16(address, 0x2C) == 0x1014) tp_unmute();
     alloc_ring(&c->a.out, c->ringbuf[0]);
     alloc_ring(&c->a.in, c->ringbuf[1]);
@@ -620,8 +625,9 @@ int ac97_probe(struct pcidev *p)
     c->a.insrc = AS_MIC;
     c->a.hwvol = 1;
     set_src(&c->a, AS_MIC);
-    printf("ac97: %u:%u.%u %s, codec %u%u, %s, master %d steps\n", p->bus, p->dev, p->fn, kn[kind],
-            c->a.vid, c->a.pid, c->vra ? "VRA" : "48 kHz", c->mbits);
+    printf("ac97: %u:%u.%u %s, codec %u%u, %s, master %d steps\n",
+           (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn, kn[kind],
+           c->a.vid, c->a.pid, c->vra ? "VRA" : "48 kHz", c->mbits);
     c->a.irq = c->pci.irq;
     c->a.pcivid = c->pci.vendor;
     c->a.pcidid = c->pci.device;
@@ -667,4 +673,71 @@ u32 ac97_ext_id(struct ac97 *c, int *vra)
 {
     if (vra) *vra = c->vra;
     return (u32)c->a.vid << 16 | c->a.pid;
+}
+
+
+static bool streaming = false;
+static const u8 *stream_buff;
+static u64 stream_offset;
+static u64 stream_remaining;
+struct pcidev *dev = NULL;
+static struct ac97 *c_tar;
+
+static void stream(void) {
+    struct ac97 *c = c_tar;
+    u32 period = c->a.out.period;
+    u32 out = stream_remaining < period ? (u32)stream_remaining : period;
+
+    ich_reset_chan(c, PO);
+    memcpy(c->a.out.buf, stream_buff + stream_offset, out);
+    stream_remaining -= out;
+    stream_offset += out;
+    u32 *bdl = c->bdl[0];
+    bdl[0] = (u32)vphys(c->a.out.buf);
+    bdl[1] = out / 2;
+
+    u16 port = c->nabm + PO;
+    outl(port + BDBAR, (u32)vphys(bdl));
+    outb(port + LVI, 0);
+    outb(port + XCR, 1); // start pcm playback
+}
+
+void ac97_poll(void) {
+    if (!streaming)
+        return;
+
+    u16 port = c_tar->nabm + PO;
+    u16 done = 5;
+
+    if ((inw(port + XSR) & done) != done)
+        return;
+    if (stream_remaining != 0)
+        stream();
+    else {
+        outb(port + XCR, 0);
+        streaming = false;
+    }
+}
+
+void stream_wrapper(int hz, void *buffer, u64 pcm_bytes) {
+    if (streaming || !dev || !buffer || !pcm_bytes || pcm_bytes % 4 != 0 || hz <= 0)
+        return;
+
+    u32 bdf = PCI_BDF(dev);
+    for (int i = 0; i < nctrl; i++) {
+        if (PCI_BDF(&ctrls[i]->pci) == bdf) {
+            c_tar = ctrls[i];
+            stream_buff = buffer;
+            stream_offset = 0;
+            stream_remaining = pcm_bytes;
+            if (c_tar->vra)
+                cwr(c_tar, AC_DACRATE, (u16)hz);
+
+            set_vol(&c_tar->a, MX_MASTER, 0xFFFFFFFFu); // Full volume on both channels
+            cwr(c_tar, AC_PCM, 0x0000);
+            stream();
+            streaming = true;
+            return;
+        }
+    }
 }

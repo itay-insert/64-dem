@@ -4,6 +4,9 @@
 #include "x86-64/apic.h"
 #include "x86-64/lowlevel.h"
 
+extern void ac97_poll(void);
+extern bool ac97_en;
+
 extern void set_start(void);
 extern void erase_from_cursor(void);
 extern void enable_reverse_video(void);
@@ -133,6 +136,9 @@ void timer_handler(u64 cs, u64 rip) {
 	timer_ticks++;
     timer_sample_counter();
     cursor_ticks++;
+
+    if (ac97_en)
+        ac97_poll();
 
     if (cursor_ticks == 500) {
         cursor_ticks = 0;

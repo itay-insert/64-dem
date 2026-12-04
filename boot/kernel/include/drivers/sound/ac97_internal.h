@@ -163,6 +163,12 @@ struct demcb {
 
 extern u64 lock_irqs(void);
 extern void unlock_irqs(u64 flags);
+extern int ac97_probe(struct pcidev *p);
+extern struct ac97 *ac97_ext(void *ctx, u16 (*rd)(void *ctx, int reg), void (*wr)(void *ctx, int reg, u16 v));
+extern void ac97_ext_vol(struct ac97 *c, int ctl, u32 lr);
+extern void ac97_ext_src(struct ac97 *c, int src);
+extern u32 ac97_ext_id(struct ac97 *c, int *vra);
+extern void stream_wrapper(int hz, void *buffer, u64 pcm_bytes);
 
 KERNEL_EXTERN_C_END
 #endif
