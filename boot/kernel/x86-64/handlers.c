@@ -5,6 +5,8 @@
 #include "x86-64/lowlevel.h"
 
 extern void ac97_poll(void);
+extern void hda_playback_poll(void);
+extern char interrupt_idle_resume;
 extern bool ac97_en;
 
 extern void set_start(void);
@@ -139,6 +141,9 @@ void timer_handler(u64 cs, u64 rip) {
 
     if (ac97_en)
         ac97_poll();
+    // Completing playback can free memory. Poll where the allocator cannot be interrupted.
+    if ((cs & 3) || rip == (u64)&interrupt_idle_resume)
+        hda_playback_poll();
 
     if (cursor_ticks == 500) {
         cursor_ticks = 0;

@@ -2,6 +2,7 @@
 
 
 #include "uint_definitions.h"
+#include "drivers/pci/pci.h"
 
 #define BIT8 0
 #define BIT16 1
@@ -18,12 +19,25 @@ enum class SampleRate : u8 {
 };
 
 
+typedef struct {
+    bool pci;
+    pci_address_t address;
+} pci_address_snd;
+
+
 class SoundDevice {
     public:
         char vendor[5];
         bool found;
+        bool pci;
+        pci_address_t addr;
+        void get_vendor(void *buffer);
+        pci_address_snd get_pci(void);
         virtual void stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) = 0;
         virtual bool poll_stop(void) = 0;
+        virtual void set_volume(u32 amt) = 0;
+        virtual u32 get_vol(void) = 0;
+        virtual void stop_playback(void) = 0;
 };
 
 

@@ -8,6 +8,7 @@
 #include "uint_definitions.h"
 #include "drivers/pci/pci.h"
 #include "x86-64/memory/memory.h"
+#include "x86-64/memory/kmalloc.h"
 #include "drivers/sound/dsp.h"
 
 
@@ -1340,85 +1341,226 @@ int hda_functions(u32 bdf, struct afunc *out, int max)
     return n;
 }
 
+/* SampleRate order matches the low seven bits of the PCM rates parameter. */
+static const struct { u32 hz; u16 format; } playback_rates[] = {
+    {8000, 0x0511}, {11025, 0x4311}, {16000, 0x0211}, {22050, 0x4111},
+    {32000, 0x0A11}, {44100, 0x4011}, {48000, 0x0011},
+};
+
+#define PLAYBACK_DRAIN_MS 100
+
+static struct hda_playback {
+    struct hda *controller;
+    i16 *pcm;
+    u64 source_frames;
+    u32 source_rate;
+    u32 output_rate;
+    u64 bytes;
+    u64 played;
+    u64 filled;                  /* Includes silence after the last PCM sample. */
+    u32 last_pos;
+} playback;
+
+static void resample_playback(const struct hda_playback *stream, i16 *dst, u32 frames)
+{
+    u64 phase = (stream->filled / 4) * stream->source_rate;
+    i32 rate = (i32)stream->output_rate;
+
+    for (u32 i = 0; i < frames; i++, phase += stream->source_rate) {
+        u64 first = phase / rate;
+        u64 next = first + (first + 1 < stream->source_frames);
+        i32 weight = (i32)(phase % rate);
+        const i16 *a = stream->pcm + 2 * first;
+        const i16 *b = stream->pcm + 2 * next;
+        dst[2 * i] = (i16)((a[0] * (rate - weight) + b[0] * weight) / rate);
+        dst[2 * i + 1] = (i16)((a[1] * (rate - weight) + b[1] * weight) / rate);
+    }
+}
+
+static void fill_playback_period(struct hda_playback *stream)
+{
+    struct ahw *hw = &stream->controller->a.out;
+    u8 *dst = hw->buf + stream->filled % hw->size;
+    u64 remaining = stream->filled < stream->bytes ? stream->bytes - stream->filled : 0;
+    u32 count = remaining < hw->period ? (u32)remaining : hw->period;
+
+    if (count && stream->source_rate == stream->output_rate)
+        memcpy(dst, (u8 *)stream->pcm + stream->filled, count);
+    else if (count)
+        resample_playback(stream, (i16 *)dst, count / 4);
+    if (count < hw->period) memset(dst + count, 0, hw->period - count);
+    if (!hw->noflush) flush_dma(dst, hw->period);
+    stream->filled += hw->period;
+}
+
+void release_playback(void)
+{
+    i16 *pcm = playback.pcm;
+    playback = (struct hda_playback){0};
+    kfree(pcm);
+}
+
+bool hda_playback_active(void)
+{
+    return playback.controller != NULL;
+}
+
+bool hda_playback_start(const struct pcidev *device, u8 rate, void *pcm, u64 bytes)
+{
+    const u32 rate_count = sizeof(playback_rates) / sizeof(playback_rates[0]);
+    if (rate >= rate_count || !pcm || !bytes || bytes % 4)
+        return false;
+
+    u64 flags = lock_irqs();
+    bool started = false;
+    if (!hda_playback_active()) {
+        for (int i = 0; i < nctrl; i++) {
+            struct hda *h = ctrls[i];
+            if (PCI_BDF(&h->pci) != PCI_BDF(device) || !h->started) continue;
+
+            u32 rates = param(h, h->dac[0], 0x0A);
+            if (!rates) rates = param(h, h->afg, 0x0A);
+            if (rates == 0xFFFFFFFFu) break;
+            rates &= (1u << rate_count) - 1;
+            if (!rates) {
+                printf("HDA %u:%u.%u: no supported PCM rates\n",
+                       (u32)device->bus, (u32)device->dev, (u32)device->fn);
+                break;
+            }
+
+            /* Prefer the requested rate, then the lowest supported rate above it. */
+            u32 higher = rates & (~0u << rate);
+            u32 output = higher ? (u32)__builtin_ctz(higher) : 31u - (u32)__builtin_clz(rates);
+            u32 source_rate = playback_rates[rate].hz;
+            u32 output_rate = playback_rates[output].hz;
+            u64 source_frames = bytes / 4;
+            if (source_frames > (UINT64_MAX - source_rate + 1) / output_rate) break;
+            u64 output_frames = (source_frames * output_rate + source_rate - 1) / source_rate;
+
+            struct hda_playback stream = {
+                .controller = h, .pcm = pcm, .source_frames = source_frames,
+                .source_rate = source_rate, .output_rate = output_rate, .bytes = output_frames * 4,
+            };
+            while (stream.filled < h->a.out.size) fill_playback_period(&stream);
+            h->fmt = playback_rates[output].format; 
+            if (!hda_start(&h->a, 0)) {
+                playback = stream;
+                started = true;
+            }
+            break;
+        }
+    }
+    unlock_irqs(flags);
+    return started;
+}
+
+void hda_playback_poll(void)
+{
+    struct hda *h = playback.controller;
+    if (!h) return;
+
+    struct ahw *hw = &h->a.out;
+    u32 pos = hda_pos(&h->a, 0) % hw->size;
+    playback.played += (pos + hw->size - playback.last_pos) % hw->size;
+    playback.last_pos = pos;
+
+    /* DMA can finish while the codec or audio backend still holds PCM. */
+    u32 drain_bytes = playback.output_rate * 4 * PLAYBACK_DRAIN_MS / 1000;
+    if (playback.played >= playback.bytes && playback.played - playback.bytes >= drain_bytes) {
+        int ctl = SD(h->osd) + SDCTL;
+        W8(h, ctl, R8(h, ctl) & ~2);
+        release_playback();
+        return;
+    }
+
+    /* Refill only periods the controller has finished reading. */
+    u64 complete = playback.played - playback.played % hw->period;
+    while (playback.filled - complete < hw->size) fill_playback_period(&playback);
+}
+
 void hda_remove(u32 bdf)
 {
     for (int i = 0; i < nctrl; i++) {
         struct hda *h = ctrls[i];
         if (PCI_BDF(&h->pci) != bdf) continue;
 
+        u64 flags = lock_irqs();
         pci_address_t address = {0, h->pci.bus, h->pci.dev, h->pci.fn};
         if (pci_read16(address, 0) != 0xffff) hda_quiesce(h);
         int status = pci_disable_bus_mastering(address);
-        if (status != PCI_STATUS_SUCCESS && status != PCI_STATUS_NOT_PRESENT) return;
-
-        ctrls[i] = ctrls[--nctrl];
-        ctrls[nctrl] = NULL;
-        hda_free(h);
+        if (playback.controller == h) release_playback();
+        if (status == PCI_STATUS_SUCCESS || status == PCI_STATUS_NOT_PRESENT) {
+            ctrls[i] = ctrls[--nctrl];
+            ctrls[nctrl] = NULL;
+            hda_free(h);
+        }
+        unlock_irqs(flags);
         return;
     }
 }
 
 
-struct pcidev *dv = NULL;
+void hda_set_vol(const struct pcidev *device, u32 amt) {
+    struct adev *a;
 
-u8 current_hz = 0;
-int cycles = 0;
-int length = 0;
-u64 index = 0;
+    for (int i = 0; i < nctrl; i++) {
+            struct hda *h = ctrls[i];
+            if (PCI_BDF(&h->pci) != PCI_BDF(device) || !h->started) continue;
+            a = &h->a;
+            goto skip_exit;
+    }
 
+    return;
 
-void *hdabuffer = NULL;
-
-u64 buffer_size = 4096;
-
-u16 formats[7] = {
-    0x0511,
-    0x4311,
-    0x0211,
-    0x4111,
-    0x0A11,
-    0x4011,
-    0x0011
-};
+    skip_exit:
+        u32 level = (amt * 65535u + 50u) / 100u;
+        set_vol(a, MX_MASTER, level | (level << 16));
+}
 
 
-#define SD_FMT 0x12
+static inline u32 hda_amp_percent(u32 response, u32 top, u32 step_size) {
+    if (response == 0xFFFFFFFFu || (response & 0x80u))
+        return 0;
 
-static inline void set_hz(u8 hz, struct hda *h) {
-    h->fmt = formats[hz]; // use hz as an index
+    u32 gain = response & 0x7Fu;
+    u32 attenuation = gain < top ? (top - gain) * step_size : 0;
+    u32 percent = 100u << 24;
 
-    int sd = h->osd;
-    W16(h, sd + SD_FMT, h->fmt);
+    // Each quarter-dB of attenuation multiplies amplitude by 10^(-0.25/20).
+    for (u32 i = 0; i < attenuation && percent >= (1u << 23); i++)
+        percent = (u32)(((u64)percent * 16301212u + (1u << 23)) >> 24);
 
-    cmd(h, h->cad, h->dac[i], 0x200, h->fmt);
+    return (percent + (1u << 23)) >> 24;
 }
 
 
 
-#define DIR_OUT 0
-#define DIR_IN 1
-
-
-
-
-void stream_hda(void) {
-    u32 united = PCI_BDF(dv);
-
-    struct hda *h;
+u32 hda_get_vol(const struct pcidev *device) {
+    struct adev *a;
+    struct hda *hd;
+    
 
     for (int i = 0; i < nctrl; i++) {
-        if (PCI_BDF(ctrls[i]->pci) == united) {
             struct hda *h = ctrls[i];
-            struct adev *a = &ctrls[i]->a;
-            parse_codec(h, h->cad);
-            u32 rates = param(h, h->dac[0], 0x0A);
-
-            if (rates & (1 << (6-current_hz))) {
-                set_hz((6-current_hz), struct hda *h);
-                hda_start(a, DIR_OUT);
-            } else {
-                printf("HDA %u:%u.%u: unsupported rate 0x%b\n", dv->bus, dv->device, dv->fn, current_hz);
-            }
-        }
+            if (PCI_BDF(&h->pci) != PCI_BDF(device) || !h->started) continue;
+            a = &h->a;
+            hd = h;
+            goto skip_exit;
     }
+
+    return 0;
+
+    skip_exit:
+
+        u16 nid = hd->volnid[0];
+        u32 left = cmd(hd, VERB4(hd, nid, 0xB, 0xA000));
+        u32 left_pct = hda_amp_percent(left, hd->volsteps[0], hd->volstep[0]);
+
+        if (!(hd->w[nid].caps & 1u))
+            return left_pct; // mono: only left channel
+
+        u32 right = cmd(hd, VERB4(hd, nid, 0xB, 0x8000));
+        u32 right_pct = hda_amp_percent(right, hd->volsteps[0], hd->volstep[0]);
+
+        return (left_pct + right_pct + 1) / 2;
 }

@@ -413,8 +413,10 @@ bool sb16_pci_init_e1370(sb16 *dev) {
 SB16::SB16() {
     memcpy(vendor, "SB16", 5);
     found = sb16_init(&device);
+    addr = {0};
 
     if (device.legacy) {
+        pci = false;
         if (!sb16_legacy_init()) {
             found = false;
             printf("SB16: legacy soundblaster init failed\n");
@@ -581,4 +583,47 @@ bool SB16::poll_stop(void) {
         return true;
     else
         return false;
+}
+
+
+#define MIXER_VOL 0x22
+
+
+static inline void set_sb16_master_vol(u8 left, u8 right) {
+    if (left > 15) left = 15;
+    if (right > 15) right = 15;
+
+    outb(io_base+DSP_MIXER, MIXER_VOL);
+    outb(io_base+DSP_MIXER_DATA, (left << 4) | right);
+}
+
+void SB16::set_volume(u32 amt) {
+    if (!device.legacy)
+        return;
+
+    if (amt > 100) amt = 100;
+
+    u8 val = (u8)((amt * 15 + 50) / 100);
+
+    set_sb16_master_vol(val, val);
+}
+
+
+
+
+u32 SB16::get_vol(void) {
+    if (!device.legacy)
+        return 0;
+
+    outb(io_base+DSP_MIXER, MIXER_VOL);
+    u8 volume = inb(io_base+DSP_MIXER_DATA);
+
+    u32 prec = (u32)((u32)volume * 100 + 7) / 15;
+    return prec;
+}
+
+
+
+void SB16::stop_playback(void) {
+    cycles = 0;
 }

@@ -133,9 +133,15 @@ void ac97_find_callback(const PCI_ret *device, void *context) {
 AC97::AC97() {
     memcpy(vendor, "AC97", 5);
     found = false;
+    pci = true;
     
     pci_enumerate(ac97_find_callback, &device);
-
+    addr = {
+        .segment = 0,
+        .bus = device.bus,
+        .device = device.dev,
+        .function = device.fn
+    };
 
     if (!discovered) {
         printf("dem-SND: no AC97 device found\n");
@@ -246,4 +252,26 @@ bool AC97::poll_stop(void) {
         return true;
     else
         return false;
+}
+
+
+extern "C" void ac97_set_vol(u32 amt);
+extern "C" u32 ac97_read_master(void);
+
+void AC97::set_volume(u32 amt) {
+    if (amt > 100)
+        amt = 100;
+
+    ac97_set_vol(amt);
+}
+
+
+
+u32 AC97::get_vol(void) {
+    return ac97_read_master();
+}
+
+
+void AC97::stop_playback(void) {
+    streaming = false;
 }

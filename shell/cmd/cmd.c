@@ -114,6 +114,15 @@ static inline char *make_str(const char *str) {
     return new_str;
 }
 
+static inline bool search_for_digit(char *str) {
+    while (*str != '\n' && *str != '\0') {
+        if (ascii_to_digit(*str) != 0xFFFFFFFF)
+            return true;
+        str++;
+    }
+
+    return false;
+}
 
 
 int main() {
@@ -131,7 +140,9 @@ int main() {
         "disksts",
         "beep",
         "run",// to run shell scripts
-        "play"
+        "play",
+        "mixer", // for volume
+        "mxstop", // stop pcm playback
     };
 
 
@@ -402,6 +413,39 @@ int main() {
                         fs_read(fd, file_buff, size);
 
                         stream(0, 0, false, file_buff, size);
+                        goto exit;
+                    }
+
+
+                    case 13: {
+                        char vendor[5];
+                        u64 volume;
+                        char *str = command + size;
+                        if (!search_for_digit(str)) {
+                            volume = get_volume();
+                        } else {
+                            char *args = make_str(str+1);
+                            make_ms(args, &volume);
+                            set_volume((u32)volume);
+                        }
+
+                        pci_address_snd addr = get_snd_pci();
+                        get_snd_vendor(vendor);
+
+                        printf("MIXER   %lu   %s    ", volume, vendor);
+                        if (addr.pci) {
+                            print_pci_address(addr.address);
+                            printf("\n");
+                        } else {
+                            printf("ISA/PORT IO");
+                            printf("\n");
+                        }
+                        goto exit;
+                    }
+
+                    case 14: {
+                        stop_playback();
+                        goto exit;
                     }
         
                 }

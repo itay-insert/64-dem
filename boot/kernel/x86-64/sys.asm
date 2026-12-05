@@ -53,6 +53,11 @@ extern set_timeout
 extern get_max_ticks
 extern stream
 extern poll_stop
+extern set_volume
+extern get_volume
+extern get_vendor
+extern get_snd_pci
+extern stop_playback
 
 extern sys_exit
 
@@ -415,6 +420,71 @@ add rsp, 8
 ret
 
 
+snd_dispatcher:
+sub rsp, 8
+mov dword [rel save_sysnum + 4], 0
+
+; stream()
+cmp qword [rel save_sysnum], 0
+jne skip_stream
+mov rcx, r10
+call stream
+jmp snd_exit
+skip_stream:
+
+
+; poll()
+cmp qword [rel save_sysnum], 1
+jne skip_polling
+call poll_stop
+jmp snd_exit 
+skip_polling:
+
+
+; set_volume()
+cmp qword [rel save_sysnum], 2
+jne skip_set_vol
+call set_volume
+jmp snd_exit
+skip_set_vol:
+
+
+; get_volume()
+cmp qword [rel save_sysnum], 3
+jne skip_get_vol
+call get_volume
+jmp snd_exit
+skip_get_vol:
+
+
+; get_vendor string
+cmp qword [rel save_sysnum], 4
+jne skip_get_ven
+call get_vendor
+jmp snd_exit
+skip_get_ven:
+
+
+; get controller pci address
+cmp qword [rel save_sysnum], 5
+jne skip_get_snd_pci
+call get_snd_pci
+jmp snd_exit
+skip_get_snd_pci:
+
+
+; stop playback
+cmp qword [rel save_sysnum], 6
+jne skip_stop
+call stop_playback
+jmp snd_exit
+skip_stop:
+    
+
+snd_exit:
+add rsp, 8
+ret
+
 syscall_entry:
 push rax
 push rbx
@@ -506,18 +576,11 @@ skip_timeout:
 
 
 cmp rax, 9
-jne skip_poll
-call poll_stop
+jne skip_snd
+call snd_dispatcher ; sound services
 jmp exit
-skip_poll:
+skip_snd:
 
-
-cmp rax, 10
-jne skip_stream
-mov rcx, r10
-call stream
-jmp exit
-skip_stream:
 
 exit:
 

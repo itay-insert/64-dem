@@ -21,6 +21,7 @@ struct pcidev {
     u32 bar[6];
 };
 
+
 extern u32 plat_ms(void);
 extern void udelay(u32 us);
 extern void sleep_ms(u64 ms);

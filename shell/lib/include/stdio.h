@@ -178,6 +178,11 @@ static inline int min(int a, int b) {
 }
 
 
+static inline void print_pci_address(pci_address_t address) {
+    printf("%u:%u:%u.%u", (unsigned int)address.segment, (unsigned int)address.bus, 
+(unsigned int)address.device, (unsigned int)address.function);
+}
+
 KERNEL_EXTERN_C_END
 
 #endif

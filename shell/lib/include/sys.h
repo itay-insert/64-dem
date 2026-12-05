@@ -20,6 +20,19 @@ struct fs_stat {
     i64 mtime;
 };
 
+
+typedef struct {
+    u16 segment;
+    u8 bus;
+    u8 device;
+    u8 function;
+} pci_address_t;
+
+typedef struct {
+    bool pci;
+    pci_address_t address;
+} pci_address_snd;
+
 void kprintf(const char *str);
 u8 read_key(bool ascii, bool wait);
 void *malloc(u64 Size);
@@ -62,7 +75,11 @@ void set_timeout(void);
 u64 get_max_ticks(void);
 bool stop_poll(void);
 void stream(u8 hz, u8 mode, bool stereo, void *buffer, u64 length);
-
+void set_volume(u32 amt);
+u32 get_volume(void);
+void get_snd_vendor(void *buffer);
+pci_address_snd get_snd_pci(void);
+void stop_playback(void);
 
 KERNEL_EXTERN_C_END
 

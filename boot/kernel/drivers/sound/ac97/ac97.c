@@ -721,6 +721,23 @@ void ac97_poll(void) {
     }
 }
 
+void ac97_set_vol(u32 amt) {
+    struct ac97 *c = NULL;
+    u32 bdf = PCI_BDF(dev);
+    for (int i = 0; i < nctrl; i++) {
+        if (PCI_BDF(&ctrls[i]->pci) == bdf) 
+            c = ctrls[i];
+    }
+
+    if (!c)
+        return;
+
+    struct adev *a = &c->a;    
+    u32 level = (amt * 65535u + 50u) / 100u;
+
+    set_vol(a, MX_MASTER, level | (level << 16));
+}
+
 void stream_wrapper(int hz, void *buffer, u64 pcm_bytes) {
     if (streaming || !dev || !buffer || !pcm_bytes || pcm_bytes % 4 != 0 || hz <= 0)
         return;
@@ -735,11 +752,42 @@ void stream_wrapper(int hz, void *buffer, u64 pcm_bytes) {
             if (c_tar->vra)
                 cwr(c_tar, AC_DACRATE, (u16)hz);
 
-            set_vol(&c_tar->a, MX_MASTER, 0xFFFFFFFFu); // Full volume on both channels
             cwr(c_tar, AC_PCM, 0x0000);
             stream();
             streaming = true;
             return;
         }
     }
+}
+
+
+static inline u32 ac97_steps_to_percent(u32 steps) {
+    u32 percent = 100u << 16;
+
+    for (u32 i = 0; i < steps; i++)
+        percent = (u32)(((u64)percent * 55142u + 32768u) >> 16);
+
+    return (percent + 32768u) >> 16;
+}
+
+
+
+u32 ac97_read_master(void) {
+    struct ac97 *c = NULL;
+    u32 bdf = PCI_BDF(dev);
+    for (int i = 0; i < nctrl; i++) {
+        if (PCI_BDF(&ctrls[i]->pci) == bdf) 
+            c = ctrls[i];
+    }
+
+    if (!c)
+        return 0;
+
+    u16 raw = crd(c, AC_MASTER);
+    if (raw & 0x8000u)
+        return 0;
+
+    u32 left = ac97_steps_to_percent((raw >> 8) & c->mbits);
+    u32 right = ac97_steps_to_percent(raw & c->mbits);
+    return (left + right + 1) / 2;
 }

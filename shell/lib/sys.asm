@@ -43,7 +43,11 @@ global set_timeout
 global get_max_ticks
 global stop_poll
 global stream
-
+global set_volume
+global get_volume
+global get_snd_vendor
+global get_snd_pci
+global stop_playback
 
 kprintf:
     xor rax, rax ; kprintf
@@ -246,12 +250,37 @@ get_max_ticks:
     ret
 
 stop_poll:
-    mov rax, 0x900000000
+    mov rax, 0x900000001
     syscall
     ret
 
 stream:
     mov r10, rcx
-    mov rax, 0xA00000000
+    mov rax, 0x900000000
+    syscall
+    ret
+
+set_volume:
+    mov rax, 0x900000002
+    syscall
+    ret
+
+get_volume:
+    mov rax, 0x900000003
+    syscall
+    ret
+
+get_snd_vendor:
+    mov rax, 0x900000004
+    syscall
+    ret
+
+get_snd_pci:
+    mov rax, 0x900000005
+    syscall
+    ret
+
+stop_playback:
+    mov rax, 0x900000006
     syscall
     ret
