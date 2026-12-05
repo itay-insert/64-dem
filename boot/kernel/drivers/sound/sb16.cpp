@@ -12,6 +12,7 @@
 #include "x86-64/lowlevel.h"
 #include "x86-64/memory/malloc.h"
 #include "x86-64/memory/kmalloc.h"
+#include "x86-64/paging.h"
 
 
 #define DSP_MIXER 0
@@ -161,6 +162,7 @@ bool sb16_legacy_init(void) {
     sb16_dma.SizeInPages = 0xFF;
     sb16_dma.status = 0;
     sb16_dma.virtual_address = sb16_dma.physical_address;
+    create_mapping(sb16_dma.physical_address, sb16_dma.physical_address, 0xFF, 0x03, KernelPML4);
 
     memset((void *)sb16_dma.physical_address, 0, 0xFFFF);
 
