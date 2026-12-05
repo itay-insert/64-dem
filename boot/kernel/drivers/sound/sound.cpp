@@ -7,14 +7,29 @@
 
 
 SoundDevice *sdev = nullptr;
+extern bool bios_boot;
 
 int sound_init(void) {
+    if (!bios_boot)
+        goto skip_sb;
+
+    printf("Checking SB16 support...\n");
     sdev = new SB16[1];
     if (!sdev->found) {
+        delete[] sdev;
+        printf("no SB16 support, ");
+        skip_sb:
+        printf("checking AC'97 support\n");
         sdev = new AC97[1];
-        if (!sdev->found)
+        if (!sdev->found) {
+            printf("no AC'97 support, checking intel hda support\n");
+            delete[] sdev;
             sdev = new HDA[1];
+        }
+    
     }
+
+    printf("Audio device found and is: %s\n", sdev->vendor);
     return 0;
 }
 
