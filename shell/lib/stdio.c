@@ -166,42 +166,51 @@ u32 supported_hz[7] = {
 #define BIT8 0
 #define BIT16 1
 
-void play_song(char *file) {
-    int fd = fs_open(file, RD_ONLY, 0);
-    if (fd < 0) {
-        printf("stdio: play_song(): cannot open %s\n", file);
-        return;
-    }
+struct wav_pcm {
+    void *samples;
+    u32 length;
+    u8 rate;
+    u8 mode;
+    bool stereo;
+};
 
-    struct fs_stat st;
+static bool read_wav(int fd, const void *buffer, u64 offset, void *out, u64 size) {
+    if (buffer) {
+        memcpy(out, (const u8 *)buffer + offset, size);
+        return true;
+    }
+    return fs_seek(fd, offset, SEEK_SET) >= 0 && fs_read(fd, out, size) == (i64)size;
+}
+
+static bool load_wav(int fd, const void *buffer, u64 size, struct wav_pcm *pcm) {
     wav_header_t header = {0};
     const u64 riff_size = offsetof(wav_header_t, fmt);
     const u64 format_offset = offsetof(wav_header_t, AudioFormat);
     const u64 format_size = sizeof(header) - format_offset;
-    if (fs_stat(file, &st) != 0 || fs_read(fd, &header, riff_size) != (i64)riff_size ||
+    if (size < riff_size || !read_wav(fd, buffer, 0, &header, riff_size) ||
         memcmp(header.riff, "RIFF", 4) || memcmp(header.wave, "WAVE", 4))
-        goto invalid;
+        return false;
 
     const u64 end = (u64)header.SizeMinus8 + 8;
-    if (end > st.size)
-        goto invalid;
+    if (end > size)
+        return false;
 
     bool have_format = false;
     u64 data_offset = 0;
     u32 data_size = 0;
     for (u64 offset = riff_size; offset + 8 <= end;) {
         struct { char id[4]; u32 size; } chunk;
-        if (fs_seek(fd, offset, SEEK_SET) < 0 || fs_read(fd, &chunk, sizeof(chunk)) != sizeof(chunk))
-            goto invalid;
+        if (!read_wav(fd, buffer, offset, &chunk, sizeof(chunk)))
+            return false;
         offset += sizeof(chunk);
         const u64 padded_size = (u64)chunk.size + (chunk.size & 1);
         if (padded_size > end - offset)
-            goto invalid;
+            return false;
 
         if (!have_format && !memcmp(chunk.id, "fmt ", 4)) {
             if (chunk.size < format_size ||
-                fs_read(fd, (char *)&header + format_offset, format_size) != (i64)format_size)
-                goto invalid;
+                !read_wav(fd, buffer, offset, (char *)&header + format_offset, format_size))
+                return false;
             have_format = true;
         } else if (!data_offset && !memcmp(chunk.id, "data", 4)) {
             data_offset = offset;
@@ -216,28 +225,49 @@ void play_song(char *file) {
         (header.Channels != 1 && header.Channels != 2) ||
         (header.BitsPerSample != 8 && header.BitsPerSample != 16) ||
         data_size % (header.Channels * (header.BitsPerSample / 8)))
-        goto invalid;
+        return false;
 
     u8 hz = 0;
     while (hz < sizeof(supported_hz) / sizeof(supported_hz[0]) &&
            supported_hz[hz] != header.SampleRate)
         ++hz;
-    if (hz == sizeof(supported_hz) / sizeof(supported_hz[0]) || fs_seek(fd, data_offset, SEEK_SET) < 0)
-        goto invalid;
+    if (hz == sizeof(supported_hz) / sizeof(supported_hz[0]))
+        return false;
 
-    void *pcm = malloc(data_size);
-    if (!pcm)
-        goto invalid;
-    i64 bytes = fs_read(fd, pcm, data_size);
-    if (bytes != data_size) {
-        free(pcm);
-        goto invalid;
+    void *samples = malloc(data_size);
+    if (!samples)
+        return false;
+    if (!read_wav(fd, buffer, data_offset, samples, data_size)) {
+        free(samples);
+        return false;
     }
-    fs_close(fd);
-    stream(hz, header.BitsPerSample == 8 ? BIT8 : BIT16, header.Channels == 2, pcm, data_size);
-    return;
 
-invalid:
+    *pcm = (struct wav_pcm){samples, data_size, hz,
+                           header.BitsPerSample == 8 ? BIT8 : BIT16, header.Channels == 2};
+    return true;
+}
+
+void play_song(char *file) {
+    int fd = fs_open(file, RD_ONLY, 0);
+    if (fd < 0) {
+        printf("stdio: play_song(): cannot open %s\n", file);
+        return;
+    }
+
+    struct fs_stat st;
+    struct wav_pcm pcm;
+    bool loaded = fs_stat(file, &st) == 0 && load_wav(fd, NULL, st.size, &pcm);
     fs_close(fd);
-    printf("stdio: play_song(): cannot load PCM WAV %s\n", file);
+    if (loaded)
+        stream(pcm.rate, pcm.mode, pcm.stereo, pcm.samples, pcm.length);
+    else
+        printf("stdio: play_song(): cannot load PCM WAV %s\n", file);
+}
+
+void play_pcm(void *buffer) {
+    struct wav_pcm pcm;
+    if (buffer && load_wav(-1, buffer, UINT64_MAX, &pcm))
+        stream(pcm.rate, pcm.mode, pcm.stereo, pcm.samples, pcm.length);
+    else
+        printf("stdio: play_pcm(): cannot load PCM WAV\n");
 }

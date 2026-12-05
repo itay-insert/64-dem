@@ -62,13 +62,33 @@ extern "C" int main() {
         return 1;
     }
 
+    
+    char *file = "TETRIS.WAV";
+    int fd = fs_open(file, RD_ONLY, 0);
+    if (fd < 0) {
+        printf("tetris.elf: cannot open %s\n", file);
+        return 1;
+    }
+
+    struct fs_stat st;
+
+    if (fs_stat(file, &st) != 0) {
+        printf("tetris.elf: cannot get stat for file %s\n", file);
+        return 1;
+    }
+
+    void *pcm = malloc(st.size);
+    fs_read(fd, pcm, st.size);
     stop_playback();
-    play_song("TETRIS.WAV");
+    play_pcm(pcm);
 
     while (1) {
 
-        if (stop_poll())
-            play_song("TETRIS.WAV");
+        if (stop_poll()) {
+            stop_playback();
+            play_pcm(pcm);
+        }
+
 
         u8 scancode = 0;
 
@@ -79,7 +99,7 @@ extern "C" int main() {
 
         while (((timer_read() - current_tick) & mask) < frameticks) {
             scancode = read_key(false, false);
-            if (scancode == UP || scancode == DOWN || scancode == RIGHT || scancode == LEFT || scancode == 0x01) {
+            if (scancode == UP || scancode == DOWN || scancode == RIGHT || scancode == LEFT || scancode == 0x01 || scancode == 0x38 || scancode == 29) {
                 inside_loop = true;
                 memset(fb, 0, width * height * sizeof(*fb));
                 int res = Game(&fps, scancode);

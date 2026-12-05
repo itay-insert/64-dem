@@ -29,6 +29,7 @@ class TetrominoObject {
         block_descriptor ObjBlocks[8];
         block_descriptor former_blocks[8];
         void AdjustPositions(void);
+        bool CanChange(int xamt, int yamt);
         void DrawObj(void);
 };
 
@@ -137,6 +138,7 @@ static void check_rows(void) {
     for (int i = row; i < 20; i++) {
         if (i > 0 && scan_row(i)) {
             row_cleared = true;
+            beep(550, 500);
             for (int j = (i-1); j >= 0; j--) 
                 MoveRowDown(j);
             
@@ -299,7 +301,6 @@ void TetrominoObject::AdjustPositions(void) {
 
 
 
-
 void TetrominoObject::DrawObj(void) {
     // adjust flip count according to tetromino count
 
@@ -324,7 +325,6 @@ void TetrominoObject::DrawObj(void) {
                     object = nullptr;
                     type->statistics++;
                     check_rows();
-                    beep(550, 200);
                     break;
                 } else {
                     ObjBlocks[i].timeout = true;
@@ -393,6 +393,7 @@ int Game(int *fps, u8 scancode) {
    
     switch (scancode) {
         case 0x01: {
+            stop_playback();
             return 1;
         }
 
@@ -418,6 +419,41 @@ int Game(int *fps, u8 scancode) {
             object->coulmn--;
             break;
         }
+
+
+        case 29: { // ctrl
+            object->row += 20;
+            break;
+        }
+
+        case 0x38: { // alt
+            beep(550, 500);
+
+            do {
+                scancode = read_key(false, false);
+            } while (scancode != 0xB8);
+
+            u32 volume = get_volume();
+            set_volume(0);
+
+            do {
+                scancode = read_key(false, false);
+                if (scancode == 1) {
+                    set_volume(volume);
+                    stop_playback();
+                    return 1;
+                }
+
+            } while (scancode != 0x38);
+
+            do {
+                scancode = read_key(false, false);
+            } while (scancode != 0xB8);
+            
+            beep(550, 500);
+            set_volume(volume);
+        }
+
 
         default: {
             break;
@@ -506,9 +542,9 @@ int Game(int *fps, u8 scancode) {
     println(str2, 12, 2);
     print_unsigned((u32)level, 13, 2+get_size(str2)-3);
 
-    println("?: Down drop Up flip", 14, 0); // controls
+    println("?: Down down Up flip", 14, 0); // controls
     println("LEFT left RIGHT right", 15, 0);
-
+    println("CTRL drop ALT pause", 16, 0);
     println("Next:", 17, 3); // draw next tetromino
     draw_tetromino(&tetrominos[ran], 17, 2);
     

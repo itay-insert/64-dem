@@ -203,7 +203,11 @@ typedef struct {
 
 
 
-void play_song(char *file); 
+void play_song(char *file);
+
+/* Play a complete PCM WAV held in caller-owned memory. The buffer must contain
+ * all bytes declared by the RIFF header and can be reused after this call. */
+void play_pcm(void *buffer);
 
 KERNEL_EXTERN_C_END
 
