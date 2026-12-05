@@ -7,14 +7,13 @@
 
 
 extern "C" int hda_probe(struct pcidev *p);
+extern "C" void hda_remove(u32 bdf);
 extern "C" bool hda_playback_active(void);
 extern "C" bool hda_playback_start(const struct pcidev *device, u8 rate, void *pcm, u64 bytes);
 extern "C" void release_playback(void);
 
-static constexpr u16 vendor_ids[] = {0x8086}; // Intel
-
 // Intel PCI controller IDs, including platforms handled by the HDA and DSP drivers.
-static constexpr u16 device_ids[] = {
+static constexpr u16 intel_device_ids[] = {
     0x02C8, 0x02C9, 0x06C8, 0x06C9, 0x0F04, 0x18D9, 0x1A98, 0x1C20,
     0x1D20, 0x1E20, 0x2284, 0x2668, 0x269A, 0x27D8, 0x284B, 0x293E,
     0x293F, 0x3198, 0x34C8, 0x38C8, 0x3A3E, 0x3A6E, 0x3B56, 0x3B57,
@@ -26,77 +25,113 @@ static constexpr u16 device_ids[] = {
     0xA3F0, 0xA828, 0xD328, 0xE328, 0xE428, 0xF0C8, 0xF1C8,
 };
 
-static bool discovered = false;
+static constexpr u16 amd_device_ids[] = {
+    0x1308, 0x1314, 0x13EA, 0x1457, 0x1487, 0x157A, 0x157E, 0x15DE,
+    0x15E3, 0x1637, 0x780D,
+};
 
+static constexpr u16 ati_device_ids[] = {
+    0x0002, 0x1308, 0x1314, 0x13EA, 0x157A, 0x15B3, 0x15DE, 0x1637,
+    0x1640, 0x1714, 0x437B, 0x4383, 0x7919, 0x793B, 0x960F, 0x970F,
+    0x9840, 0x9902, 0x9921, 0xAA00, 0xAA08, 0xAA10, 0xAA18, 0xAA20,
+    0xAA28, 0xAA30, 0xAA38, 0xAA40, 0xAA48, 0xAA50, 0xAA58, 0xAA60,
+    0xAA68, 0xAA80, 0xAA88, 0xAA90, 0xAA98, 0xAAA0, 0xAAA8, 0xAAB0,
+    0xAAB8, 0xAAC0, 0xAAC8, 0xAAD8, 0xAAE0, 0xAAE8, 0xAAF0, 0xAAF8,
+    0xAB00, 0xAB08, 0xAB10, 0xAB18, 0xAB20, 0xAB28, 0xAB30, 0xAB38,
+    0xAB40,
+};
 
+static constexpr u16 nvidia_device_ids[] = {
+    0x0094, 0x026C, 0x0371, 0x03E4, 0x03F0, 0x044A, 0x044B, 0x055C,
+    0x055D, 0x0774, 0x0775, 0x0776, 0x0777, 0x07FC, 0x07FD, 0x0AC0,
+    0x0AC1, 0x0AC2, 0x0AC3, 0x0BE2, 0x0BE3, 0x0BE4, 0x0BE5, 0x0BE9,
+    0x0BEA, 0x0BEB, 0x0BEE, 0x0D94, 0x0D95, 0x0D96, 0x0D97, 0x0E08,
+    0x0E09, 0x0E0A, 0x0E0B, 0x0E0C, 0x0E0F, 0x0E1A, 0x0E1B, 0x0FB0,
+    0x0FB8, 0x0FB9, 0x0FBA, 0x0FBB, 0x0FBC, 0x10EF, 0x10F0, 0x10F1,
+    0x10F7, 0x10F8, 0x10F9, 0x10FA, 0x1AEB, 0x1AEF, 0x228B, 0x228E,
+    0x2291, 0x22BA, 0x22BB, 0x22BC, 0x22BD, 0x22BE, 0x22E8, 0x22E9,
+    0x22EB, 0x22EC, 0x2F80,
+};
 
-void HDA_find_callback(const PCI_ret *device, void *context) {
-    if (discovered || !device || !context)
+static constexpr u16 sis_device_ids[] = {0x7502};
+static constexpr u16 via_device_ids[] = {0x3288, 0x9140, 0x9170};
+
+static constexpr struct {
+    u16 vendor_id;
+    const u16 *device_ids;
+    u64 device_count;
+} hda_pci_ids[] = {
+    {0x8086, intel_device_ids, sizeof(intel_device_ids) / sizeof(u16)},
+    {0x1022, amd_device_ids, sizeof(amd_device_ids) / sizeof(u16)},
+    {0x1002, ati_device_ids, sizeof(ati_device_ids) / sizeof(u16)},
+    {0x10DE, nvidia_device_ids, sizeof(nvidia_device_ids) / sizeof(u16)},
+    {0x1039, sis_device_ids, sizeof(sis_device_ids) / sizeof(u16)},
+    {0x1106, via_device_ids, sizeof(via_device_ids) / sizeof(u16)},
+};
+
+static bool hda_pci_match(u16 vendor_id, u16 device_id) {
+    for (const auto &vendor : hda_pci_ids) {
+        if (vendor.vendor_id != vendor_id)
+            continue;
+
+        for (u64 i = 0; i < vendor.device_count; i++) {
+            if (vendor.device_ids[i] == device_id)
+                return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+void HDA::HDA_find_callback(const PCI_ret *device, void *context) {
+    if (!device || !context || device->PCI_status != PCI_STATUS_SUCCESS)
         return;
 
-
-    if (device->PCI_status != PCI_STATUS_SUCCESS)
+    HDA *hda = static_cast<HDA *>(context);
+    if (hda->found || device->common.class_code != 0x04 ||
+        (device->common.subclass != 0x03 && device->common.subclass != 0x01) ||
+        !hda_pci_match(device->vendor_id, device->device_id))
         return;
 
+    struct pcidev *dev = &hda->device;
+    dev->prog = device->common.prog_if;
+    dev->cls = device->common.class_code;
+    dev->sub = device->common.subclass;
 
-    if (device->common.class_code != 0x04 ||
-        (device->common.subclass != 0x03 && device->common.subclass != 0x01))
+    for (u8 i = 0; i < 6; i++)
+        dev->bar[i] = device->header.header0.bar[i];
+
+    dev->device = device->device_id;
+    dev->vendor = device->vendor_id;
+    dev->rev = device->common.revision_id;
+    dev->bus = device->Bus;
+    dev->dev = device->Device;
+    dev->fn = device->Function;
+    dev->irq = device->header.header0.interrupt_line;
+
+    if (hda_probe(dev) != 0) {
+        hda_remove(PCI_BDF(dev));
+        printf("HDA %u:%u.%u: failed to initialize\n", (unsigned int)dev->bus,
+               (unsigned int)dev->dev, (unsigned int)dev->fn);
         return;
-
-    if (device->vendor_id != vendor_ids[0])
-        return;
-
-
-    for (u16 device_id : device_ids) {
-        if (device->device_id == device_id)
-            goto matched;
     }
 
-    return;
-
-    matched:
-
-        struct pcidev *dev = (struct pcidev *)context;
-        dev->prog = device->common.prog_if;
-        dev->cls = device->common.class_code;
-        dev->sub = device->common.subclass;
-
-        for (u8 i = 0; i < 6; i++) 
-            dev->bar[i] = device->header.header0.bar[i]; // fill bars
-
-        dev->device = device->device_id;
-        dev->vendor = device->vendor_id;
-        dev->rev = device->common.revision_id;
-        dev->bus = device->Bus;
-        dev->dev = device->Device;
-        dev->fn = device->Function;
-
-        dev->irq = device->header.header0.interrupt_line;
-
-        discovered = true;
-    
+    hda->found = true;
 }
 
-
-
-bool HDA::HDA_init(struct pcidev *p) {
-    int res = hda_probe(p);
-    if (res == 0)
-        return true;
-    else
-        return false;
-}
-
-
-
-
-HDA::HDA() {
+HDA::HDA() : device{} {
     found = false;
     memcpy(vendor, "HDA", 4);
     pci = true;
+    addr = {};
 
+    pci_enumerate(HDA_find_callback, this);
+    if (!found) {
+        if (!device.vendor)
+            printf("dem-SND: no HDA device found\n");
+        return;
+    }
 
-    pci_enumerate(HDA_find_callback, &device);
     addr = {
         .segment = 0,
         .bus = device.bus,
@@ -104,21 +139,8 @@ HDA::HDA() {
         .function = device.fn
     };
 
-    if (!discovered) {
-        printf("dem-SND: no HDA device found\n");
-        return;
-    }
-
-    found = HDA_init(&device);
-    
-    if (!found)
-        printf("HDA %u:%u.%u: failed to initialize\n", (unsigned int)device.bus, 
-        (unsigned int)device.dev, (unsigned int)device.fn);
-    else {
-        printf("HDA %u:%u.%u: discovered and probed successfully\n", (unsigned int)device.bus,
-        (unsigned int)device.dev, (unsigned int)device.fn);
-    }
-
+    printf("HDA %u:%u.%u: discovered and probed successfully\n", (unsigned int)device.bus,
+           (unsigned int)device.dev, (unsigned int)device.fn);
 }
 
 

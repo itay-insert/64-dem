@@ -9,7 +9,7 @@ class HDA : public SoundDevice {
     private:
         struct pcidev device;
 
-        bool HDA_init(struct pcidev *p);
+        static void HDA_find_callback(const PCI_ret *device, void *context);
     
     
     public:

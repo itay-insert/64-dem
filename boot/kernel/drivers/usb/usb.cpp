@@ -804,6 +804,12 @@ void GlobalUSB::service_interrupts(TimerSource &timer) {
     for (u32 i = 0; i < ohci_count; ++i) service_controller(ohci_controllers[i], timer);
     for (u32 i = 0; i < ehci_count; ++i) service_controller(ehci_controllers[i], timer);
     for (u32 i = 0; i < xhci_count; ++i) service_controller(xhci_controllers[i], timer);
+
+    // Apply completed reports, including key releases, before generating repeats.
+    if (globalkeyboard && globalkeyboard->keyboards[1]) {
+        auto &keyboard = *static_cast<HIDK *>(globalkeyboard->keyboards[1]);
+        if (keyboard.ready) keyboard.poll_repeat();
+    }
 }
 
 static void release_usb_device(usb_device *device) {

@@ -9,7 +9,12 @@
 SoundDevice *sdev = nullptr;
 
 int sound_init(void) {
-    sdev = new HDA[1];
+    sdev = new SB16[1];
+    if (!sdev->found) {
+        sdev = new AC97[1];
+        if (!sdev->found)
+            sdev = new HDA[1];
+    }
     return 0;
 }
 
