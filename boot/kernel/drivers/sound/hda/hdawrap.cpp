@@ -1,7 +1,6 @@
 #include "drivers/sound/hda.hpp"
 #include "x86-64/memory/memory.h"
 #include "x86-64/memory/kmalloc.h"
-#include "x86-64/memory/malloc.h"
 #include "drivers/display/vga.h"
 #include "drivers/pci/pci.h"
 
@@ -10,7 +9,7 @@ extern "C" int hda_probe(struct pcidev *p);
 extern "C" void hda_remove(u32 bdf);
 extern "C" bool hda_playback_active(void);
 extern "C" bool hda_playback_start(const struct pcidev *device, u8 rate, void *pcm, u64 bytes);
-extern "C" void release_playback(void);
+extern "C" void hda_playback_stop(void);
 
 // Intel PCI controller IDs, including platforms handled by the HDA and DSP drivers.
 static constexpr u16 intel_device_ids[] = {
@@ -121,7 +120,7 @@ void HDA::HDA_find_callback(const PCI_ret *device, void *context) {
 
 HDA::HDA() : device{} {
     found = false;
-    memcpy(vendor, "HDA", 4);
+    memcpy(vendor, "HDA\0", 5);
     pci = true;
     addr = {};
 
@@ -149,55 +148,10 @@ bool HDA::poll_stop(void) {
     return !hda_playback_active();
 }
 
-static void free_input_buffer(void *buffer) {
-    if ((u64)buffer < 0xFFFF800000000000)
-        free(buffer, false);
-    else
-        kfree(buffer);
-}
-
 void HDA::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
-    if (!buffer)
-        return;
-
-    if (!found || hda_playback_active() || (mode != BIT8 && mode != BIT16)) {
-        free_input_buffer(buffer);
-        return;
-    }
-
-    const u64 channels = stereo ? 2 : 1;
-    const u64 frames = length / (channels * (mode == BIT16 ? 2 : 1));
-    if (!frames || frames > (~0ULL / 4)) {
-        free_input_buffer(buffer);
-        return;
-    }
-
-    const u64 pcm_bytes = frames * 4;
-    u16 *pcm = static_cast<u16 *>(kmalloc(pcm_bytes));
-    if (!pcm) {
-        free_input_buffer(buffer);
-        return;
-    }
-
-    const u8 *src = static_cast<const u8 *>(buffer);
-    if (mode == BIT8) {
-        for (u64 i = 0; i < frames; i++) {
-            const u8 *frame = src + i * channels;
-            pcm[2 * i] = (frame[0] - 128) * 256;
-            pcm[2 * i + 1] = (frame[channels - 1] - 128) * 256;
-        }
-    } else if (stereo) {
-        memcpy(pcm, src, pcm_bytes);
-    } else {
-        for (u64 i = 0; i < frames; i++) {
-            u16 sample = src[2 * i] | (src[2 * i + 1] << 8);
-            pcm[2 * i] = sample;
-            pcm[2 * i + 1] = sample;
-        }
-    }
-
-    free_input_buffer(buffer);
-    if (!hda_playback_start(&device, (u8)hz, pcm, pcm_bytes))
+    u64 pcm_bytes = 0;
+    i16 *pcm = copy_stereo_pcm(mode, stereo, buffer, length, pcm_bytes);
+    if (pcm && !hda_playback_start(&device, (u8)hz, pcm, pcm_bytes))
         kfree(pcm);
 }
 
@@ -218,6 +172,5 @@ u32 HDA::get_vol(void) {
 
 
 void HDA::stop_playback(void) {
-    if (hda_playback_active())
-        release_playback();
+    hda_playback_stop();
 }

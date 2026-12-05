@@ -14,6 +14,9 @@ KERNEL_EXTERN_C_BEGIN
 /* Hexadecimal output is uppercase and padded to 2, 4, 8, or 16 digits. */
 int printf(const char *format, ...);
 
+/* Parse a signed decimal prefix and clamp out-of-range results to the int limits. */
+int atoi(const char *text);
+
 static inline int stat(const char *path, struct fs_stat *st) {
     return fs_stat(path, st) == 0 ? 0 : -1;
 }

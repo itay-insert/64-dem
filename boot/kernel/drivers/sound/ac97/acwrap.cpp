@@ -3,10 +3,6 @@
 #include "x86-64/memory/memory.h"
 #include "drivers/display/vga.h"
 #include "x86-64/memory/kmalloc.h"
-#include "x86-64/memory/malloc.h"
-
-extern struct pcidev *dev;
-bool ac97_en = false;
 
 u16 vendor_ids[5] = {
     0x8086, // intel (nice! got the refrence)
@@ -130,7 +126,7 @@ void ac97_find_callback(const PCI_ret *device, void *context) {
 
 
 
-AC97::AC97() {
+AC97::AC97() : device{} {
     memcpy(vendor, "AC97", 5);
     found = false;
     pci = true;
@@ -149,7 +145,6 @@ AC97::AC97() {
     }
 
     found = AC97_init(&device);
-    ac97_en = found;
     
     if (!found)
         printf("AC97 %u:%u.%u: failed to initialize\n", (unsigned int)device.bus, 
@@ -157,7 +152,6 @@ AC97::AC97() {
     else {
         printf("AC97 %u:%u.%u: discovered and probed successfully\n", (unsigned int)device.bus,
         (unsigned int)device.dev, (unsigned int)device.fn);
-        dev = &device;
     }
 }
 
@@ -174,89 +168,16 @@ bool AC97::AC97_init(struct pcidev *p) {
     return false;
 }
 
-constexpr int sample_rate_hz(SampleRate rate) {
-    constexpr int rates[] = {8000, 11025, 16000, 22050, 32000, 44100, 48000};
-    const auto index = static_cast<u8>(rate);
-
-    if (index >= sizeof(rates) / sizeof(rates[0]))
-        return 0;
-
-    return rates[index];
-}
-
-
-
 void AC97::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
-    u64 pcm_bytes = length;
-    void *new_buffer = kmalloc(length);
-    memcpy(new_buffer, buffer, length);
-    if ((u64)buffer < 0xFFFF800000000000)
-        free(buffer, false);
-    else
-        kfree(buffer);
-
-    buffer = new_buffer;
-
-    if (mode == BIT8 && !stereo) {
-        // convert 8-bit samples to 16-bit
-        pcm_bytes = length * 4;
-        new_buffer = kmalloc(pcm_bytes);
-        u16 *f16 = (u16 *)new_buffer;
-        u8 *f8 = (u8 *)buffer;
-
-        for (u64 i = 0; i < length; i++) {
-            f16[2*i] = (f8[i] - 128) * 256;
-            f16[2*i+1] = (f8[i] - 128) * 256;
-        }
-
-        
-        kfree(buffer);
-
-        buffer = new_buffer;
-    } else if (!stereo && mode == BIT16) {
-        const u64 samples = length / sizeof(u16);
-        pcm_bytes = samples * 4;
-        new_buffer = kmalloc(pcm_bytes);
-        u16 *f16 = (u16 *)new_buffer;
-        u16 *of16 = (u16 *)buffer;
-
-        for (u64 i = 0; i < samples; i++) {
-            f16[2*i] = of16[i];
-            f16[2*i+1] = of16[i];
-        }
-
-        kfree(buffer);
-        buffer = new_buffer;
-    } else if (stereo && mode == BIT8) {
-        pcm_bytes = length * 2;
-        new_buffer = kmalloc(pcm_bytes);
-        u16 *f16 = (u16 *)new_buffer;
-        u8 *f8 = (u8 *)buffer;
-
-        for (u64 i = 0; i < length; i++) 
-            f16[i] = (f8[i] - 128) * 256;
-
-        kfree(buffer);
-        buffer = new_buffer;
-    }
-
-
-    stream_wrapper(sample_rate_hz(hz), buffer, pcm_bytes);
-    return;
+    u64 pcm_bytes = 0;
+    i16 *pcm = copy_stereo_pcm(mode, stereo, buffer, length, pcm_bytes);
+    if (pcm && !ac97_playback_start(sample_rate_hz(hz), pcm, pcm_bytes))
+        kfree(pcm);
 }
-
-extern bool streaming;
 
 bool AC97::poll_stop(void) {
-    if (!streaming)
-        return true;
-    else
-        return false;
+    return !ac97_playback_active();
 }
-
-
-extern "C" void ac97_set_vol(u32 amt);
-extern "C" u32 ac97_read_master(void);
 
 void AC97::set_volume(u32 amt) {
     if (amt > 100)
@@ -273,5 +194,5 @@ u32 AC97::get_vol(void) {
 
 
 void AC97::stop_playback(void) {
-    streaming = false;
+    ac97_playback_stop();
 }

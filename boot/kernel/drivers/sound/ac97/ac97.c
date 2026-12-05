@@ -1,9 +1,10 @@
 /* ac97.c - AC'97 controllers: Intel ICH family and compatibles (ICH0..ICH7, 440MX, ESB,
    nVidia nForce..MCP51, AMD 768/8111, SiS 7012), VIA 82C686 and VT8233/8235/8237.
-   Any AC'97 codec; the codec runs at 48 kHz and the engine converts everything else. */
+   Variable-rate codecs play at their accepted rate. Fixed-rate codecs play at 48 kHz. */
 #include "x86-64/ports.h"
 #include "uint_definitions.h"
 #include "drivers/sound/ac97_internal.h"
+#include "drivers/sound/pcm.h"
 #include "drivers/display/vga.h"
 #include "drivers/pci/pci.h"
 #include "x86-64/memory/memory.h"
@@ -12,7 +13,7 @@
 #define MAXAC       2
 #define NBDL        32
 #define PERIOD      2048
-#define RINGSIZE    (PERIOD * 2 * NBDL)
+#define RINGSIZE    (PERIOD * NBDL)
 
 /* codec registers */
 #define CR_RESET    0x00
@@ -72,6 +73,7 @@ struct ac97 {
 
 static struct ac97 *ctrls[MAXAC];
 static int nctrl;
+static struct ac97 *selected;
 
 struct demcb dcb = {0};
 struct demcb *cb = &dcb;
@@ -270,6 +272,7 @@ static int codec_init(struct ac97 *c)
     }
     c->mbits = (u8)steps_of(c, AC_MASTER);
     c->hbits = (u8)steps_of(c, AC_HP);
+    set_vol(&c->a, MX_MASTER, 0xFFFFFFFFUL);
     cwr(c, AC_PCM, 0x0808);                                 /* 0 dB */
     cwr(c, AC_AUX, 0x8808);
     cwr(c, AC_RECGAIN, 0x0808);
@@ -322,7 +325,8 @@ static int ich_start(struct adev *a, int dir)
     }
     if (!h->noflush) flush_dma(b, NBDL * 8);
     outl((u16)(c->nabm + base + BDBAR), vphys(b));
-    outb((u16)(c->nabm + base + LVI), NBDL - 1);
+    /* Keep one entry unpublished so a stalled ring cannot wrap unnoticed. */
+    outb((u16)(c->nabm + base + LVI), NBDL - 2);
     outb((u16)(c->nabm + base + XCR), 1);
     return 0;
 }
@@ -342,12 +346,6 @@ static u32 ich_pos(struct adev *a, int dir)
         civ = inb((u16)(c->nabm + base + CIV)) & 31;
         picb = inw((u16)(c->nabm + base + ich_picb(c)));
         if ((inb((u16)(c->nabm + base + CIV)) & 31) == civ) break;
-    }
-    /* keep the last valid index one behind: the ring never runs dry */
-    outb((u16)(c->nabm + base + LVI), (u8)((civ + NBDL - 1) & (NBDL - 1)));
-    if (inw((u16)(c->nabm + base + ich_xsr(c))) & 1) {          /* halted (we were late) */
-        outw((u16)(c->nabm + base + ich_xsr(c)), 0x1C);
-        outb((u16)(c->nabm + base + XCR), 1);
     }
     bytes = c->kind == K_SIS ? picb : picb * 2;
     if (bytes > h->period) bytes = h->period;
@@ -567,14 +565,9 @@ int ac97_probe(struct pcidev *p)
         c->a.gone = 0;
     } else {
         if (nctrl >= MAXAC) return -1;
-        c = dma_alloc(sizeof(*c));
+        c = kmalloc(sizeof(*c));
+        if (!c) return -1;
         memset(c, 0, sizeof(*c));
-        c->ringbuf[0] = dma_alloc((RINGSIZE + 4095) & ~0xFFF);
-        c->ringbuf[1] = dma_alloc((RINGSIZE + 4096) & ~0xFFF);
-        c->bdl[0] = dma_alloc((NBDL * 8 + 255) & ~255);
-        c->bdl[1] = dma_alloc((NBDL * 8 + 255) & ~255);
-        if (!c->ringbuf[1] || !c->bdl[1]) return -1;
-        ctrls[nctrl++] = c;
     }
     c->pci = *p;
     c->kind = kind;
@@ -586,16 +579,16 @@ int ac97_probe(struct pcidev *p)
         .function = p->fn
     };
 
-    if (p->vendor == 0x8086 && p->device >= 0x24C5 && p->device != 0x7195)
-        pci_write8(address, 0x41, (u8)(pci_read8(address, 0x41) | 1));  /* ICH4+: IOSE */
-        pci_enable(&address, 0, 1, 1);
     c->nam = (u16)pci_bar_io(p, 0);
     c->nabm = (u16)pci_bar_io(p, 1);
-    if (!c->nam || (kind < K_VIA && !c->nabm)) return -1;
+    if (!c->nam || (kind < K_VIA && !c->nabm)) goto fail;
+    if (p->vendor == 0x8086 && p->device >= 0x24C5 && p->device != 0x7195)
+        pci_write8(address, 0x41, (u8)(pci_read8(address, 0x41) | 1));  /* ICH4+: IOSE */
+    pci_enable(&address, 0, 1, 1);
     if (kind >= K_VIA ? via_link(c) : ich_link(c)) {
         printf("ac97: %u:%u.%u %s: codec not ready\n",
                (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn, kn[kind]);
-        return -1;
+        goto fail;
     }
 
     c->a.priv = c;
@@ -603,19 +596,30 @@ int ac97_probe(struct pcidev *p)
         if (c->coff || kind != K_ICH || !(inl((u16)(c->nabm + GLOB_STA)) & 0x200)) {
             printf("ac97: %u:%u.%u no codec\n",
                    (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
-            return -1;
+            goto fail;
         }
         c->coff = 0x80;             /* the primary is a modem codec or absent */
         if (codec_init(c)) {
             printf("ac97: %u:%u.%u no audio codec\n",
                    (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
-            return -1;
+            goto fail;
         }
     }
     if (c->coff)
         printf("ac97: %u:%u.%u audio codec is the secondary codec\n",
                (unsigned int)p->bus, (unsigned int)p->dev, (unsigned int)p->fn);
     if (pci_read16(address, 0x2C) == 0x1014) tp_unmute();
+    if (i == nctrl) {
+        for (int dir = 0; dir < 2; dir++) {
+            c->ringbuf[dir] = dma_alloc(RINGSIZE);
+            c->bdl[dir] = dma_alloc(NBDL * 8);
+            if (!c->ringbuf[dir] || !c->bdl[dir] ||
+                vphys(c->ringbuf[dir]) > UINT32_MAX - (RINGSIZE - 1) ||
+                vphys(c->bdl[dir]) > UINT32_MAX - (NBDL * 8 - 1))
+                goto fail;
+        }
+        ctrls[nctrl++] = c;
+    }
     alloc_ring(&c->a.out, c->ringbuf[0]);
     alloc_ring(&c->a.in, c->ringbuf[1]);
     c->a.ops = kind >= K_VIA ? &via_ops : &ich_ops;
@@ -633,7 +637,18 @@ int ac97_probe(struct pcidev *p)
     c->a.pcivid = c->pci.vendor;
     c->a.pcidid = c->pci.device;
     c->a.loc = (u16)((c->pci.bus << 8) | (c->pci.dev << 3) | c->pci.fn);
+    selected = c;
     return 0;
+
+fail:
+    if (i == nctrl) {
+        for (int dir = 0; dir < 2; dir++) {
+            if (c->ringbuf[dir]) dma_free(c->ringbuf[dir]);
+            if (c->bdl[dir]) dma_free(c->bdl[dir]);
+        }
+        kfree(c);
+    }
+    return -1;
 }
 
 
@@ -677,87 +692,107 @@ u32 ac97_ext_id(struct ac97 *c, int *vra)
 }
 
 
-static bool streaming = false;
-static const u8 *stream_buff;
-static u64 stream_offset;
-static u64 stream_remaining;
-struct pcidev *dev = NULL;
-static struct ac97 *c_tar;
+static struct ac97_playback {
+    struct ac97 *controller;
+    struct pcm_source pcm;
+    u64 played;
+    u64 filled;
+    u32 last_pos;
+} playback;
 
-static void stream(void) {
-    struct ac97 *c = c_tar;
-    u32 period = c->a.out.period;
-    u32 out = stream_remaining < period ? (u32)stream_remaining : period;
-
-    ich_reset_chan(c, PO);
-    memcpy(c->a.out.buf, stream_buff + stream_offset, out);
-    stream_remaining -= out;
-    stream_offset += out;
-    u32 *bdl = c->bdl[0];
-    bdl[0] = (u32)vphys(c->a.out.buf);
-    bdl[1] = out / 2;
-
-    u16 port = c->nabm + PO;
-    outl(port + BDBAR, (u32)vphys(bdl));
-    outb(port + LVI, 0);
-    outb(port + XCR, 1); // start pcm playback
+static void fill_period(struct ac97_playback *stream)
+{
+    struct ahw *hw = &stream->controller->a.out;
+    u8 *dst = hw->buf + stream->filled % hw->size;
+    u64 remaining = stream->filled < stream->pcm.bytes ? stream->pcm.bytes - stream->filled : 0;
+    u32 count = remaining < hw->period ? (u32)remaining : hw->period;
+    if (count) pcm_read(&stream->pcm, dst, stream->filled, count);
+    if (count < hw->period) memset(dst + count, 0, hw->period - count);
+    if (!hw->noflush) flush_dma(dst, hw->period);
+    stream->filled += hw->period;
 }
 
-void ac97_poll(void) {
-    if (!streaming)
-        return;
-
-    u16 port = c_tar->nabm + PO;
-    u16 done = 5;
-
-    if ((inw(port + XSR) & done) != done)
-        return;
-    if (stream_remaining != 0)
-        stream();
-    else {
-        outb(port + XCR, 0);
-        streaming = false;
-        kfree(stream_buff);
-    }
+bool ac97_playback_active(void)
+{
+    return playback.controller != NULL;
 }
 
-void ac97_set_vol(u32 amt) {
-    struct ac97 *c = NULL;
-    u32 bdf = PCI_BDF(dev);
-    for (int i = 0; i < nctrl; i++) {
-        if (PCI_BDF(&ctrls[i]->pci) == bdf) 
-            c = ctrls[i];
-    }
-
-    if (!c)
-        return;
-
-    struct adev *a = &c->a;    
-    u32 level = (amt * 65535u + 50u) / 100u;
-
-    set_vol(a, MX_MASTER, level | (level << 16));
+static void finish_playback(void)
+{
+    struct adev *a = &playback.controller->a;
+    a->ops->stop(a, 0);
+    i16 *samples = playback.pcm.samples;
+    playback = (struct ac97_playback){0};
+    kfree(samples);
 }
 
-void stream_wrapper(int hz, void *buffer, u64 pcm_bytes) {
-    if (streaming || !dev || !buffer || !pcm_bytes || pcm_bytes % 4 != 0 || hz <= 0)
-        return;
+void ac97_playback_stop(void)
+{
+    u64 flags = lock_irqs();
+    if (ac97_playback_active()) finish_playback();
+    unlock_irqs(flags);
+}
 
-    u32 bdf = PCI_BDF(dev);
-    for (int i = 0; i < nctrl; i++) {
-        if (PCI_BDF(&ctrls[i]->pci) == bdf) {
-            c_tar = ctrls[i];
-            stream_buff = buffer;
-            stream_offset = 0;
-            stream_remaining = pcm_bytes;
-            if (c_tar->vra)
-                cwr(c_tar, AC_DACRATE, (u16)hz);
-
-            cwr(c_tar, AC_PCM, 0x0000);
-            stream();
-            streaming = true;
-            return;
+bool ac97_playback_start(u32 hz, i16 *pcm, u64 pcm_bytes)
+{
+    u64 flags = lock_irqs();
+    struct ac97 *c = selected;
+    bool started = false;
+    if (c && !ac97_playback_active() && hz >= 8000 && hz <= 48000) {
+        u32 output_rate = 48000;
+        if (c->vra) {
+            cwr(c, AC_DACRATE, (u16)hz);
+            u16 accepted = crd(c, AC_DACRATE);
+            if (accepted >= 8000 && accepted <= 48000) output_rate = accepted;
+            else cwr(c, AC_DACRATE, 48000);
+        }
+        struct ac97_playback stream = { .controller = c };
+        if (pcm_source_init(&stream.pcm, pcm, pcm_bytes, hz, output_rate)) {
+            while (stream.filled < c->a.out.size) fill_period(&stream);
+            if (!c->a.ops->start(&c->a, 0)) {
+                playback = stream;
+                started = true;
+            }
         }
     }
+    unlock_irqs(flags);
+    return started;
+}
+
+void ac97_poll(void)
+{
+    struct ac97 *c = playback.controller;
+    if (!c) return;
+
+    struct ahw *hw = &c->a.out;
+    u32 pos = c->a.ops->pos(&c->a, 0) % hw->size;
+    playback.played += (pos + hw->size - playback.last_pos) % hw->size;
+    playback.last_pos = pos;
+
+    u32 drain_bytes = playback.pcm.output_rate * 4 / 10; /* 100 ms of silence */
+    if (playback.played >= playback.pcm.bytes && playback.played - playback.pcm.bytes >= drain_bytes) {
+        finish_playback();
+        return;
+    }
+
+    u64 complete = playback.played - playback.played % hw->period;
+    if (playback.filled >= complete + hw->size) return;
+    while (playback.filled < complete + hw->size) fill_period(&playback);
+    if (c->kind < K_VIA) {
+        u16 port = c->nabm + PO;
+        outb(port + LVI, (complete / hw->period + NBDL - 2) % NBDL);
+        if (inw(port + ich_xsr(c)) & 1) {
+            outw(port + ich_xsr(c), 0x1C);
+            outb(port + XCR, 1);
+        }
+    }
+}
+
+void ac97_set_vol(u32 amt)
+{
+    if (!selected) return;
+    u32 level = (amt * 65535u + 50u) / 100u;
+    set_vol(&selected->a, MX_MASTER, level | (level << 16));
 }
 
 
@@ -773,13 +808,7 @@ static inline u32 ac97_steps_to_percent(u32 steps) {
 
 
 u32 ac97_read_master(void) {
-    struct ac97 *c = NULL;
-    u32 bdf = PCI_BDF(dev);
-    for (int i = 0; i < nctrl; i++) {
-        if (PCI_BDF(&ctrls[i]->pci) == bdf) 
-            c = ctrls[i];
-    }
-
+    struct ac97 *c = selected;
     if (!c)
         return 0;
 

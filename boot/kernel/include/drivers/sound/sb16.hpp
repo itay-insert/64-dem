@@ -11,11 +11,6 @@ typedef struct {
 
 
 class SB16 : public SoundDevice {
-    private:
-        sb16 device;
-
-        bool sb16_init(sb16 *dev);
-
     public:
         void stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) override;
         bool poll_stop(void) override;

@@ -58,6 +58,8 @@ extern get_volume
 extern get_vendor
 extern get_snd_pci
 extern stop_playback
+extern plat_ms
+extern udelay
 
 extern sys_exit
 
@@ -344,6 +346,20 @@ jne skip_max
 call get_max_ticks
 jmp time_exit
 skip_max:
+
+
+cmp qword [rel save_sysnum], 5
+jne skip_udelay
+call udelay
+jmp time_exit
+skip_udelay:
+
+
+cmp qword [rel save_sysnum], 6
+jne skip_plat
+call plat_ms
+jmp time_exit
+skip_plat:
 
 time_exit:
 add rsp, 8

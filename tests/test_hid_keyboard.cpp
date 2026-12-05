@@ -22,7 +22,7 @@ static void test_repeat(GlobalKeyboard &buffers) {
     buffers.scancode_top = buffers.ascii_top = 0;
     now_ms = 1000;
     hid.process_report({0, 0, {0x4f}});
-    now_ms += 249;
+    now_ms += 179;
     hid.process_report({0, 0, {0x4f}}); // A duplicate report does not reset the timer.
     hid.poll_repeat();
     assert(buffers.scancode_top == 2 && buffers.ascii_top == 1);
@@ -32,7 +32,7 @@ static void test_repeat(GlobalKeyboard &buffers) {
     assert(buffers.scancode_top == 4 && buffers.ascii_top == 2);
     assert(u8(buffers.buffer[2]) == 0xe0 && u8(buffers.buffer[3]) == 0x4d);
     assert(u8(buffers.ascii[1]) == DEM_KEY_RIGHT);
-    now_ms += 49;
+    now_ms += 39;
     hid.poll_repeat();
     assert(buffers.ascii_top == 2);
     ++now_ms;
@@ -46,7 +46,7 @@ static void test_repeat(GlobalKeyboard &buffers) {
 
     now_ms = 0xffffffffu - 100;
     hid.process_report({0, 0, {4}});
-    now_ms += 249;
+    now_ms += 179;
     hid.process_report({2, 0, {4}}); // Repeat uses the current Shift state.
     hid.poll_repeat();
     assert(buffers.ascii_top == 4 && buffers.ascii[3] == 'a');
@@ -62,7 +62,7 @@ static void test_repeat(GlobalKeyboard &buffers) {
     assert(buffers.ascii_top == 6 && buffers.ascii[5] == 'A');
     hid.process_report({0, 0, {0x39}}); // Caps Lock does not repeat.
     const int scancodes = buffers.scancode_top;
-    now_ms += 250;
+    now_ms += 180;
     hid.poll_repeat();
     assert(buffers.scancode_top == scancodes);
 }

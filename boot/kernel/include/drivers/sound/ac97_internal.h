@@ -3,6 +3,7 @@
 
 
 #include "c_compat.h"
+#include <stdbool.h>
 KERNEL_EXTERN_C_BEGIN
 
 #include "uint_definitions.h"
@@ -168,7 +169,11 @@ extern struct ac97 *ac97_ext(void *ctx, u16 (*rd)(void *ctx, int reg), void (*wr
 extern void ac97_ext_vol(struct ac97 *c, int ctl, u32 lr);
 extern void ac97_ext_src(struct ac97 *c, int src);
 extern u32 ac97_ext_id(struct ac97 *c, int *vra);
-extern void stream_wrapper(int hz, void *buffer, u64 pcm_bytes);
+extern bool ac97_playback_start(u32 hz, i16 *pcm, u64 pcm_bytes);
+extern bool ac97_playback_active(void);
+extern void ac97_playback_stop(void);
+extern void ac97_set_vol(u32 amt);
+extern u32 ac97_read_master(void);
 
 KERNEL_EXTERN_C_END
 #endif

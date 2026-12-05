@@ -63,12 +63,12 @@ extern "C" int main() {
     }
 
     stop_playback();
-    play_song("TETRIS.ELF");
+    play_song("TETRIS.WAV");
 
     while (1) {
 
         if (stop_poll())
-            play_song("TETRIS.ELF");
+            play_song("TETRIS.WAV");
 
         u8 scancode = 0;
 

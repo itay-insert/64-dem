@@ -5,8 +5,8 @@
 
 extern GlobalKeyboard *globalkeyboard;
 
-static constexpr u32 repeat_delay_ms = 250;
-static constexpr u32 repeat_period_ms = 50;
+static constexpr u32 repeat_delay_ms = 180;
+static constexpr u32 repeat_period_ms = 40;
 
 static bool contains(const hid_keyboard_report &report, u8 key) {
     for (u8 value : report.keys) if (value == key) return true;

@@ -48,6 +48,8 @@ global get_volume
 global get_snd_vendor
 global get_snd_pci
 global stop_playback
+global plat_ms
+global udelay
 
 kprintf:
     xor rax, rax ; kprintf
@@ -282,5 +284,15 @@ get_snd_pci:
 
 stop_playback:
     mov rax, 0x900000006
+    syscall
+    ret
+
+udelay:
+    mov rax, 0x300000005
+    syscall
+    ret
+
+plat_ms:
+    mov rax, 0x300000006
     syscall
     ret

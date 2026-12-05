@@ -80,6 +80,9 @@ u32 get_volume(void);
 void get_snd_vendor(void *buffer);
 pci_address_snd get_snd_pci(void);
 void stop_playback(void);
+void udelay(u32 us);
+u32 plat_ms(void);
+
 
 KERNEL_EXTERN_C_END
 

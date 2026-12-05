@@ -10,6 +10,7 @@
 #include "x86-64/memory/memory.h"
 #include "x86-64/memory/kmalloc.h"
 #include "drivers/sound/dsp.h"
+#include "drivers/sound/pcm.h"
 
 
 
@@ -49,6 +50,9 @@
 #define SDFMT       0x12
 #define SDBDPL      0x18
 #define SDBDPU      0x1C
+#define SDCTL_RESET (1u << 0)
+#define SDCTL_RUN   (1u << 1)
+#define SDSTS_DESE  (1u << 4)
 
 /* widget types */
 #define WT_OUT      0
@@ -832,10 +836,10 @@ static void set_vol(struct adev *a, int ctl, u32 lr)
             /* the volume is linear in amplitude: dB below the top, in the amplifier's steps */
             l = aeng_att_cdb(lr & 0xFFFF);
             r = aeng_att_cdb(lr >> 16);
-            l = l == 0xFFFFFFFFUL ? 0 : (l + sc / 2) / sc >= st ? 1 : st - (l + sc / 2) / sc;
-            r = r == 0xFFFFFFFFUL ? 0 : (r + sc / 2) / sc >= st ? 1 : st - (r + sc / 2) / sc;
-            cmd(h, VERB4(h, h->volnid[i], 0x3, base | 0x2000 | (l ? l : 0x80)));
-            cmd(h, VERB4(h, h->volnid[i], 0x3, base | 0x1000 | (r ? r : 0x80)));
+            l = l == 0xFFFFFFFFUL ? 0x80 : st - MIN((l + sc / 2) / sc, st);
+            r = r == 0xFFFFFFFFUL ? 0x80 : st - MIN((r + sc / 2) / sc, st);
+            cmd(h, VERB4(h, h->volnid[i], 0x3, base | 0x2000 | l));
+            cmd(h, VERB4(h, h->volnid[i], 0x3, base | 0x1000 | r));
         }
     } else if (ctl == MX_INGAIN && h->adc && (h->w[h->adc].caps & 2)) {
         u32 st = (ampcaps(h, h->adc, 0) >> 8) & 0x7F;
@@ -871,11 +875,12 @@ static void hda_poll(struct adev *a)
 static int sd_reset(struct hda *h, int sd)
 {
     int o = SD(sd);
-    W8(h, o + SDCTL, R8(h, o + SDCTL) & ~2);
-    W8(h, o + SDCTL, R8(h, o + SDCTL) | 1);
-    if (wait16(h, o + SDCTL, 1, 1, 50)) return -1;
-    W8(h, o + SDCTL, R8(h, o + SDCTL) & ~1);
-    return wait16(h, o + SDCTL, 1, 0, 50);
+    W8(h, o + SDCTL, R8(h, o + SDCTL) & ~SDCTL_RUN);
+    if (wait16(h, o + SDCTL, SDCTL_RUN, 0, 20)) return -1;
+    W8(h, o + SDCTL, R8(h, o + SDCTL) | SDCTL_RESET);
+    if (wait16(h, o + SDCTL, SDCTL_RESET, SDCTL_RESET, 50)) return -1;
+    W8(h, o + SDCTL, R8(h, o + SDCTL) & ~SDCTL_RESET);
+    return wait16(h, o + SDCTL, SDCTL_RESET, 0, 50);
 }
 
 static int hda_start(struct adev *a, int dir)
@@ -909,7 +914,7 @@ static int hda_start(struct adev *a, int dir)
             cmd(h, VERB(h, h->dac[i], 0x706, tag << 4));
         }
     }
-    W8(h, o + SDCTL, R8(h, o + SDCTL) | 2);
+    W8(h, o + SDCTL, R8(h, o + SDCTL) | SDCTL_RUN);
     return 0;
 }
 
@@ -918,8 +923,8 @@ static void hda_stop(struct adev *a, int dir)
     struct hda *h = a->priv;
     int sd = dir ? h->isd : h->osd, i;
     if (sd < 0) return;
-    W8(h, SD(sd) + SDCTL, R8(h, SD(sd) + SDCTL) & ~2);
-    wait16(h, SD(sd) + SDCTL, 2, 0, 20);
+    W8(h, SD(sd) + SDCTL, R8(h, SD(sd) + SDCTL) & ~SDCTL_RUN);
+    wait16(h, SD(sd) + SDCTL, SDCTL_RUN, 0, 20);
     if (dir) cmd(h, VERB(h, h->adc, 0x706, 0));
     else for (i = 0; i < h->ndac; i++) cmd(h, VERB(h, h->dac[i], 0x706, 0));
 }
@@ -1348,54 +1353,33 @@ static const struct { u32 hz; u16 format; } playback_rates[] = {
 };
 
 #define PLAYBACK_DRAIN_MS 100
+#define PLAYBACK_STALL_MS 500
 
 static struct hda_playback {
     struct hda *controller;
-    i16 *pcm;
-    u64 source_frames;
-    u32 source_rate;
-    u32 output_rate;
-    u64 bytes;
+    struct pcm_source pcm;
     u64 played;
     u64 filled;                  /* Includes silence after the last PCM sample. */
     u32 last_pos;
+    u32 last_progress_ms;
 } playback;
-
-static void resample_playback(const struct hda_playback *stream, i16 *dst, u32 frames)
-{
-    u64 phase = (stream->filled / 4) * stream->source_rate;
-    i32 rate = (i32)stream->output_rate;
-
-    for (u32 i = 0; i < frames; i++, phase += stream->source_rate) {
-        u64 first = phase / rate;
-        u64 next = first + (first + 1 < stream->source_frames);
-        i32 weight = (i32)(phase % rate);
-        const i16 *a = stream->pcm + 2 * first;
-        const i16 *b = stream->pcm + 2 * next;
-        dst[2 * i] = (i16)((a[0] * (rate - weight) + b[0] * weight) / rate);
-        dst[2 * i + 1] = (i16)((a[1] * (rate - weight) + b[1] * weight) / rate);
-    }
-}
 
 static void fill_playback_period(struct hda_playback *stream)
 {
     struct ahw *hw = &stream->controller->a.out;
     u8 *dst = hw->buf + stream->filled % hw->size;
-    u64 remaining = stream->filled < stream->bytes ? stream->bytes - stream->filled : 0;
+    u64 remaining = stream->filled < stream->pcm.bytes ? stream->pcm.bytes - stream->filled : 0;
     u32 count = remaining < hw->period ? (u32)remaining : hw->period;
 
-    if (count && stream->source_rate == stream->output_rate)
-        memcpy(dst, (u8 *)stream->pcm + stream->filled, count);
-    else if (count)
-        resample_playback(stream, (i16 *)dst, count / 4);
+    if (count) pcm_read(&stream->pcm, dst, stream->filled, count);
     if (count < hw->period) memset(dst + count, 0, hw->period - count);
     if (!hw->noflush) flush_dma(dst, hw->period);
     stream->filled += hw->period;
 }
 
-void release_playback(void)
+static void release_playback(void)
 {
-    i16 *pcm = playback.pcm;
+    i16 *pcm = playback.pcm.samples;
     playback = (struct hda_playback){0};
     kfree(pcm);
 }
@@ -1403,6 +1387,16 @@ void release_playback(void)
 bool hda_playback_active(void)
 {
     return playback.controller != NULL;
+}
+
+void hda_playback_stop(void)
+{
+    u64 flags = lock_irqs();
+    if (playback.controller) {
+        hda_stop(&playback.controller->a, 0);
+        release_playback();
+    }
+    unlock_irqs(flags);
 }
 
 bool hda_playback_start(const struct pcidev *device, u8 rate, void *pcm, u64 bytes)
@@ -1431,19 +1425,14 @@ bool hda_playback_start(const struct pcidev *device, u8 rate, void *pcm, u64 byt
             /* Prefer the requested rate, then the lowest supported rate above it. */
             u32 higher = rates & (~0u << rate);
             u32 output = higher ? (u32)__builtin_ctz(higher) : 31u - (u32)__builtin_clz(rates);
-            u32 source_rate = playback_rates[rate].hz;
-            u32 output_rate = playback_rates[output].hz;
-            u64 source_frames = bytes / 4;
-            if (source_frames > (UINT64_MAX - source_rate + 1) / output_rate) break;
-            u64 output_frames = (source_frames * output_rate + source_rate - 1) / source_rate;
-
-            struct hda_playback stream = {
-                .controller = h, .pcm = pcm, .source_frames = source_frames,
-                .source_rate = source_rate, .output_rate = output_rate, .bytes = output_frames * 4,
-            };
+            struct hda_playback stream = { .controller = h };
+            if (!pcm_source_init(&stream.pcm, pcm, bytes, playback_rates[rate].hz,
+                                 playback_rates[output].hz)) break;
+            if (wait16(h, SD(h->osd) + SDCTL, SDCTL_RUN, 0, 20)) break;
             while (stream.filled < h->a.out.size) fill_playback_period(&stream);
-            h->fmt = playback_rates[output].format; 
+            h->fmt = playback_rates[output].format;
             if (!hda_start(&h->a, 0)) {
+                stream.last_progress_ms = plat_ms();
                 playback = stream;
                 started = true;
             }
@@ -1460,22 +1449,34 @@ void hda_playback_poll(void)
     if (!h) return;
 
     struct ahw *hw = &h->a.out;
-    u32 pos = hda_pos(&h->a, 0) % hw->size;
-    playback.played += (pos + hw->size - playback.last_pos) % hw->size;
-    playback.last_pos = pos;
+    int stream = SD(h->osd);
+    u8 control = R8(h, stream + SDCTL);
+    u32 now = plat_ms();
+    u32 pos = hda_pos(&h->a, 0);
+    if (pos <= hw->size) {
+        pos %= hw->size;
+        if (pos != playback.last_pos) {
+            playback.played += (pos + hw->size - playback.last_pos) % hw->size;
+            playback.last_pos = pos;
+            playback.last_progress_ms = now;
+        }
+    }
 
     /* DMA can finish while the codec or audio backend still holds PCM. */
-    u32 drain_bytes = playback.output_rate * 4 * PLAYBACK_DRAIN_MS / 1000;
-    if (playback.played >= playback.bytes && playback.played - playback.bytes >= drain_bytes) {
-        int ctl = SD(h->osd) + SDCTL;
-        W8(h, ctl, R8(h, ctl) & ~2);
+    u32 drain_bytes = playback.pcm.output_rate * 4 * PLAYBACK_DRAIN_MS / 1000;
+    bool drained = playback.played >= playback.pcm.bytes &&
+                   playback.played - playback.pcm.bytes >= drain_bytes;
+    bool stalled = now - playback.last_progress_ms >= PLAYBACK_STALL_MS;
+    if (drained || stalled || !(control & SDCTL_RUN) || (R8(h, stream + SDSTS) & SDSTS_DESE)) {
+        /* The next start waits for RUN to clear, resets the stream and binds the DACs. */
+        W8(h, stream + SDCTL, control & ~SDCTL_RUN);
         release_playback();
         return;
     }
 
     /* Refill only periods the controller has finished reading. */
     u64 complete = playback.played - playback.played % hw->period;
-    while (playback.filled - complete < hw->size) fill_playback_period(&playback);
+    while (playback.filled < complete + hw->size) fill_playback_period(&playback);
 }
 
 void hda_remove(u32 bdf)
@@ -1535,32 +1536,21 @@ static inline u32 hda_amp_percent(u32 response, u32 top, u32 step_size) {
 
 
 
-u32 hda_get_vol(const struct pcidev *device) {
-    struct adev *a;
-    struct hda *hd;
-    
-
+u32 hda_get_vol(const struct pcidev *device)
+{
     for (int i = 0; i < nctrl; i++) {
-            struct hda *h = ctrls[i];
-            if (PCI_BDF(&h->pci) != PCI_BDF(device) || !h->started) continue;
-            a = &h->a;
-            hd = h;
-            goto skip_exit;
-    }
+        struct hda *h = ctrls[i];
+        if (PCI_BDF(&h->pci) != PCI_BDF(device) || !h->started) continue;
+        if (!h->nvol) return 0;
 
-    return 0;
+        u16 nid = h->volnid[0];
+        u32 left = cmd(h, VERB4(h, nid, 0xB, 0xA000));
+        u32 left_pct = hda_amp_percent(left, h->volsteps[0], h->volstep[0]);
+        if (!(h->w[nid].caps & 1u)) return left_pct;
 
-    skip_exit:
-
-        u16 nid = hd->volnid[0];
-        u32 left = cmd(hd, VERB4(hd, nid, 0xB, 0xA000));
-        u32 left_pct = hda_amp_percent(left, hd->volsteps[0], hd->volstep[0]);
-
-        if (!(hd->w[nid].caps & 1u))
-            return left_pct; // mono: only left channel
-
-        u32 right = cmd(hd, VERB4(hd, nid, 0xB, 0x8000));
-        u32 right_pct = hda_amp_percent(right, hd->volsteps[0], hd->volstep[0]);
-
+        u32 right = cmd(h, VERB4(h, nid, 0xB, 0x8000));
+        u32 right_pct = hda_amp_percent(right, h->volsteps[0], h->volstep[0]);
         return (left_pct + right_pct + 1) / 2;
+    }
+    return 0;
 }

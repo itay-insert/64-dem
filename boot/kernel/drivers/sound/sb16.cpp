@@ -1,17 +1,13 @@
 #include "drivers/sound/sb16.hpp"
+#include "drivers/sound/pcm.h"
 #include "drivers/timers/timer.hpp"
-#include "drivers/pci/pci.h"
 #include "drivers/display/vga.h"
 #include "x86-64/memory/memory.h"
 #include "x86-64/memory/kmalloc.h"
-#include "x86-64/memory/pagepool.h"
 #include "x86-64/ports.h"
-#include "x86-64/io.h"
 #include "x86-64/idt.h"
 #include "x86-64/apic.h"
 #include "x86-64/lowlevel.h"
-#include "x86-64/memory/malloc.h"
-#include "x86-64/memory/kmalloc.h"
 #include "x86-64/paging.h"
 
 
@@ -39,176 +35,74 @@
 #define DAC2_SIZE 0x3C
 
 extern "C" u64 get_irq_addr(void);
-extern u64 dma_addr;
+extern "C" u64 lock_irqs(void);
+extern "C" void unlock_irqs(u64 flags);
 
-u16 io_base = 0x224;
-u64 buffer_size = 0;
+static constexpr u64 ISA_DMA_ADDRESS = 0x80000;
+static constexpr u32 ISA_DMA_BYTES = 0x10000;
+static constexpr u16 SB16_MAX_RATE = 44100;
+static u16 io_base;
 
-bool streaming = false;
-
-void *dma = nullptr;
-void *stream_buff = nullptr;
-u64 buffer_index = 0;
-
-u64 cycles = 0;
-
-u16 E_version = 0x1371;
-pci_address_t addr = {0};
-
-
-static inline bool sb16_reset_dsp(void) {
-    outb(0x224+DSP_RESET, 1); // send 1 to the dsp reset port
-    
-    sleep_ms(3); // wait 3 microseconds
-    
-    outb(0x224+DSP_RESET, 0); // send 0 to the dsp reset port
-    
-    if (inb(0x224+DSP_READ) == 0xAA) 
-        return true;
-    else {
-        outb(0x244+DSP_RESET, 1); // check other base (0x240)
-
-        sleep_ms(3);
-
-        outb(0x244+DSP_RESET, 0);
-
-        if (inb(0x244+DSP_READ) == 0xAA) {
-            io_base = 0x244;
+static bool sb16_write(u16 base, u8 value) {
+    for (unsigned attempt = 0; attempt < 1000; ++attempt) {
+        if (!(inb(base + DSP_WRITE) & 0x80)) {
+            outb(base + DSP_WRITE, value);
             return true;
-        } else    
-            return false;
-    }
-}
-
-
-static inline void sb16_irq_set(u8 irq) {
-    outb(io_base+DSP_MIXER, 0x80);
-    outb(io_base+DSP_MIXER_DATA, 0x04);
-}
-
-
-void sb16_find_callback(const PCI_ret *device, void *context) {
-    sb16 *dev = (sb16 *)context;
-
-    if (dev->found || !device || !context)
-        return;
-
-    dev->io_base = 0;
-    dev->found = false;
-    dev->legacy = true;
-    // initialize dev
-
-    if (device->PCI_status != PCI_STATUS_SUCCESS)
-        return;
-
-    if (device->common.class_code != 0x04 || device->common.subclass != 0x01)
-        return;
-
-
-    if (device->vendor_id != 0x1274 || device->device_id != E_version)
-        return;
-
-
-
-    pci_address_t address = {
-        .segment = device->Segment,
-        .bus = device->Bus,
-        .device = device->Device,
-        .function = device->Function
-    };
-
-    pci_bar_t bar0; 
-    if (pci_read_bar(address, 0, 0, &bar0) !=  PCI_STATUS_SUCCESS)
-        return;
-
-    dev->found = true;
-    dev->io_base = bar0.address;
-    dev->legacy = false;
-    pci_set_command_bits(address, PCI_COMMAND_IO_SPACE | PCI_COMMAND_BUS_MASTER, 0); // enable bus mastering and space i/o for pci sb16
-    addr = address;
-}
-
-
-
-
-
-bool SB16::sb16_init(sb16 *dev) {
-    if (!sb16_reset_dsp()) {
-        E_version = 0x1371;
-        if (pci_enumerate(sb16_find_callback, dev) != PCI_STATUS_SUCCESS) 
-            return false;
-
-        if (dev->found == false) {
-            E_version = 0x5000;
-            if (pci_enumerate(sb16_find_callback, dev) != PCI_STATUS_SUCCESS) 
-                return false;
         }
-        return dev->found;
-    } else {
-        dev->legacy = true;
-        dev->io_base = io_base;
-        dev->found = true;
-        return true;
     }
+    return false;
 }
 
-dma_ret sb16_dma = {0};
+static bool sb16_read(u16 base, u8 &value) {
+    for (unsigned attempt = 0; attempt < 1000; ++attempt) {
+        if (inb(base + DSP_READ_STATUS) & 0x80) {
+            value = inb(base + DSP_READ);
+            return true;
+        }
+    }
+    return false;
+}
 
-bool sb16_legacy_init(void) {
-    outb(io_base+DSP_WRITE, 1); // turn speaker on
+static bool sb16_probe(u16 base) {
+    outb(base + DSP_RESET, 1);
+    udelay(3);
+    outb(base + DSP_RESET, 0);
 
-    buffer_size = 0xFFFF;
-    sb16_dma.physical_address = 0x80000; // allocate 64kb of dma
-    sb16_dma.SizeInPages = 0xFF;
-    sb16_dma.status = 0;
-    sb16_dma.virtual_address = sb16_dma.physical_address;
-    create_mapping(sb16_dma.physical_address, sb16_dma.physical_address, 0xFF, 0x03, KernelPML4);
+    u8 reply, major, minor;
+    return sb16_read(base, reply) && reply == 0xAA &&
+           sb16_write(base, 0xE1) && sb16_read(base, major) && sb16_read(base, minor) &&
+           major >= 4;
+}
 
-    memset((void *)sb16_dma.physical_address, 0, 0xFFFF);
+static void sb16_mixer_write(u8 reg, u8 value) {
+    outb(io_base + DSP_MIXER, reg);
+    outb(io_base + DSP_MIXER_DATA, value);
+}
 
-    if (sb16_dma.physical_address & ~0xFFFFFF) // make sure allocation stays within 24-bit range
+static u8 sb16_mixer_read(u8 reg) {
+    outb(io_base + DSP_MIXER, reg);
+    return inb(io_base + DSP_MIXER_DATA);
+}
+
+static bool sb16_legacy_init(void) {
+    if (!sb16_write(io_base, 0xD1))
         return false;
 
-    dma_addr = sb16_dma.virtual_address;
+    create_mapping(ISA_DMA_ADDRESS, ISA_DMA_ADDRESS, ISA_DMA_BYTES / 4096, 0x03, KernelPML4);
+    flush_pages(ISA_DMA_ADDRESS, ISA_DMA_BYTES / 4096);
 
-    outb(io_base+DSP_WRITE, 0xD1); // turn speaker on
-
-    sb16_irq_set(0x04); // set irq7
+    sb16_mixer_write(0x80, 0x04); // IRQ 7
+    sb16_mixer_write(0x81, 0x22); // DMA channels 1 and 5
     idt_set_gate(0x27, get_irq_addr(), 0, INTERRUPT_GATE);
-    idt_reload(); // install sb16 interrupt handler on irq7
+    idt_reload();
 
-    u32 irq7_redirection = 0x10 + 2 * 7;
-    u32 vector = 0x27;
-    u32 masked = 1u << 16;
-    u32 destination = lapic_read(0x20) & 0xFF000000u;
-
-    ioapic_write_register(irq7_redirection, vector | masked);
-    ioapic_write_register(irq7_redirection + 1, destination);
-    ioapic_write_register(irq7_redirection, vector);
-    
-
-    outb(0x0A, 5); // disable channel 1
-    outb(0x0C, 1); // flip-flop
-    outb(0x0B, 0x49); // transfer mode
-
-
-    u32 addr = (u32)sb16_dma.physical_address;
-    u8 high = (u8)(addr >> 16);
-    u8 mid = (u8)(addr >> 8);
-    u8 low = (u8)addr;
-
-    outb(0x83, high); // high byte of 24-bit dma address
-    outb(0x02, low); // low byte of 24-bit dma address
-    outb(0x02, mid); // mid byte of 24-bit dma address
-
-    outb(0x03, 0xFF); // count low = 0xFF
-    outb(0x03, 0xFF); // count high = 0xFF
-    outb(0x0A, 1); // enable channel 1
-
-    // legacy sb16 is ready for streaming!
+    const u32 redirection = 0x10 + 2 * 7;
+    const u32 vector = 0x27;
+    ioapic_write_register(redirection, vector | (1u << 16));
+    ioapic_write_register(redirection + 1, lapic_read(0x20) & 0xFF000000u);
+    ioapic_write_register(redirection, vector);
     return true;
 }
-
 
 #define ES_SYNC_RES (1 << 14)
 #define ES_DAC2_EN (1 << 5)
@@ -332,14 +226,16 @@ bool sb16_pci_init_e1371(sb16 *dev) {
         return false;
 
 
-    buffer_size = 256000;
-    sb16_dma = allocate_dma(256000); // allocate 256kb of dma for sb16
-    
-    if (sb16_dma.physical_address & ~0xFFFFFFFF) //  make sure the allocation stays withing the 32-bit range
+    constexpr u32 buffer_size = 256000;
+    const dma_ret sb16_dma = allocate_dma(buffer_size);
+    if (sb16_dma.status)
         return false;
+    if (sb16_dma.physical_address > UINT32_MAX - (buffer_size - 1)) {
+        free_dma(sb16_dma.virtual_address);
+        return false;
+    }
 
-    u32 phys = (u32)sb16_dma.physical_address;
-    dma_addr = sb16_dma.virtual_address;
+    u32 phys = static_cast<u32>(sb16_dma.physical_address);
 
 
     u32 ctrl = inl(io_base+SB_CTL);
@@ -396,255 +292,178 @@ bool sb16_pci_init_e1370(sb16 *dev) {
         return false;
 
     
-    buffer_size = 256000;
-    sb16_dma = allocate_dma(256000); // allocate 256kb of dma for sb16
-    
-    if (sb16_dma.physical_address & ~0xFFFFFFFF) //  make sure the allocation stays withing the 32-bit range
-        return false;
-
-    u32 phys = (u32)sb16_dma.physical_address;
-    dma_addr = sb16_dma.virtual_address;
-
-
-    
-}
-
-
-
-
-SB16::SB16() {
-    memcpy(vendor, "SB16", 5);
-    found = sb16_init(&device);
-    addr = {0};
-
-    if (device.legacy) {
-        pci = false;
-        if (!sb16_legacy_init()) {
-            found = false;
-            printf("SB16: legacy soundblaster init failed\n");
-        }
-
-    } else if (!device.legacy) {
-        if (!sb16_pci_init_e1371(&device)) {
-            found = false;
-            printf("SB16: PCI soundblaster init failed\n");
-        }
-    }
-}
-
-constexpr int sample_rate_hz(SampleRate rate) {
-    constexpr int rates[] = {8000, 11025, 16000, 22050, 32000, 44100, 48000};
-    const auto index = static_cast<u8>(rate);
-
-    if (index >= sizeof(rates) / sizeof(rates[0]))
-        return 0;
-
-    return rates[index];
-}
-
-bool sb16_time_constant(int rate, bool stereo, u8 &argument) {
-    if (rate < 5000 || rate > 44100)
-        return false;
-
-    const u32 transfer_rate = static_cast<u32>(rate) * (stereo ? 2u : 1u);
-    const u32 time_constant = 65536u - 256'000'000u / transfer_rate;
-    argument = static_cast<u8>(time_constant >> 8);
     return true;
 }
 
-int rate = 0;
-u8 current_mode = 0;
-bool current_stereo = false;
-u64 remaining_length = 0;
-u64 bytes_copied = 0;
+SB16::SB16() {
+    memcpy(vendor, "SB16", 5);
+    pci = false;
+    addr = {};
+    found = false;
 
-void legacy_sb16_stream(void) {
-    if (cycles == 0)
-        return;
-
-   if (rate > 44100)
-        rate = 44100; // adjust rate
-        
-    u8 time_constant = 0;
-    sb16_time_constant(rate, current_stereo, time_constant);
-    
-    // convert hz to sb16 time constant
-
-    u64 address = sb16_dma.physical_address;
-    u16 count = (current_mode == BIT16) ? ((bytes_copied >> 1) - 1) : (bytes_copied - 1);
-
-    if (current_mode == BIT8) {
-        outb(0x0A, 0x05); // Mask DMA channel 1
-        outb(0x0B, 0x49); // Single transfer, memory to device
-        outb(0x0C, 0);    // Reset the byte flip-flop
-        outb(0x02, static_cast<u8>(address));
-        outb(0x02, static_cast<u8>(address >> 8));
-        outb(0x83, static_cast<u8>(address >> 16));
-        outb(0x0C, 0);
-        outb(0x03, static_cast<u8>(count));
-        outb(0x03, static_cast<u8>(count >> 8));
-        outb(0x0A, 0x01); // Unmask DMA channel 1
-    } else {
-        outb(0xD4, 0x05); // Mask DMA channel 5
-        outb(0xD6, 0x49); // Single transfer, memory to device
-        outb(0xD8, 0);    // Reset DMA byte flip-flop
-
-        u64 word_address = address >> 1;
-
-        outb(0xC4, static_cast<u8>(word_address));
-        outb(0xC4, static_cast<u8>(word_address >> 8));
-        outb(0x8B, static_cast<u8>((address >> 16) & 0xFE));
-        outb(0xD8, 0);
-        outb(0xC6, static_cast<u8>(count));
-        outb(0xC6, static_cast<u8>(count >> 8));
-        outb(0xD4, 0x01); // Unmask DMA channel 
+    // AudioPCI needs its own playback engine. Only expose the ISA DSP here.
+    constexpr u16 bases[] = {0x224, 0x244};
+    for (u16 base : bases) {
+        if (sb16_probe(base)) {
+            io_base = base;
+            found = sb16_legacy_init();
+            if (!found)
+                printf("SB16: legacy Sound Blaster initialization failed\n");
+            break;
+        }
     }
-
-    outb(io_base+DSP_WRITE, 0x40); // set time constant
-    outb(io_base+DSP_WRITE, time_constant);
-
-    u8 mode = (current_mode) ? 0xB0 : 0xC0;
-
-    outb(io_base+DSP_WRITE, mode); // set up mode
-
-    u8 out = current_stereo ? 0x30 : 0x00;
-    outb(io_base+DSP_WRITE, out);
-
-    outb(io_base+DSP_WRITE, (u8)count); // count low byte
-    outb(io_base+DSP_WRITE, (u8)(count >> 8)); // count high byte
-
-    cycles--;
 }
 
-static void sb16_acknowledge_irq(void) {
-    inb(io_base + (current_mode == BIT8 ? DSP_READ_STATUS : DSP_IA));
+static struct {
+    void *buffer;
+    struct pcm_source pcm;
+    u64 length;
+    u64 offset;
+    u8 mode;
+    bool stereo;
+    bool active;
+} playback;
+
+static void sb16_program_dma(u16 count, bool bit16) {
+    const u16 mask = bit16 ? 0xD4 : 0x0A;
+    const u16 mode = bit16 ? 0xD6 : 0x0B;
+    const u16 flip_flop = bit16 ? 0xD8 : 0x0C;
+    const u16 address = bit16 ? 0xC4 : 0x02;
+    const u16 count_port = bit16 ? 0xC6 : 0x03;
+    const u16 page = bit16 ? 0x8B : 0x83;
+    const u32 dma_address = bit16 ? ISA_DMA_ADDRESS / 2 : ISA_DMA_ADDRESS;
+
+    outb(mask, 0x05);
+    outb(mode, 0x49); // Single transfer, memory to device.
+    outb(flip_flop, 0);
+    outb(address, static_cast<u8>(dma_address));
+    outb(address, static_cast<u8>(dma_address >> 8));
+    outb(page, static_cast<u8>(ISA_DMA_ADDRESS >> 16));
+    outb(flip_flop, 0);
+    outb(count_port, static_cast<u8>(count));
+    outb(count_port, static_cast<u8>(count >> 8));
+    outb(mask, 0x01);
 }
 
-static void sb16_finish_stream(void) {
-    cycles = 0;
-    buffer_index = 0;
-    kfree(stream_buff);
-    stream_buff = nullptr;
-    streaming = false;
+static bool sb16_play_block(void) {
+    const u64 remaining = playback.length - playback.offset;
+    const u32 bytes = remaining < ISA_DMA_BYTES ? static_cast<u32>(remaining) : ISA_DMA_BYTES;
+    void *dma = reinterpret_cast<void *>(ISA_DMA_ADDRESS);
+    if (playback.pcm.samples)
+        pcm_read(&playback.pcm, dma, playback.offset, bytes);
+    else
+        memcpy(dma, static_cast<const u8 *>(playback.buffer) + playback.offset, bytes);
+
+    const bool bit16 = playback.mode == BIT16;
+    const u16 count = (bit16 ? bytes / 2 : bytes) - 1;
+    const u8 format = (playback.stereo ? 0x20 : 0) | (bit16 ? 0x10 : 0);
+    sb16_program_dma(count, bit16);
+    if (!sb16_write(io_base, bit16 ? 0xB0 : 0xC0) ||
+        !sb16_write(io_base, format) ||
+        !sb16_write(io_base, static_cast<u8>(count)) ||
+        !sb16_write(io_base, static_cast<u8>(count >> 8))) {
+        outb(bit16 ? 0xD4 : 0x0A, 0x05);
+        return false;
+    }
+    playback.offset += bytes;
+    return true;
+}
+
+extern "C" void sb16_reap_playback(void) {
+    if (!playback.active && playback.buffer) {
+        void *buffer = playback.buffer;
+        playback = {};
+        kfree(buffer);
+    }
 }
 
 extern "C" void SB_handler(void) {
-    outb(io_base + DSP_MIXER, 0x82);
-    const u8 irq_source = current_mode == BIT8 ? 0x01 : 0x02;
-    if (!(inb(io_base + DSP_MIXER_DATA) & irq_source))
-        return;
-    sb16_acknowledge_irq();
-
-    if (!streaming)
-        return;
-    if (cycles == 0) {
-        sb16_finish_stream();
-        return;
+    const u8 sources = sb16_mixer_read(0x82);
+    if (sources & 0x01) inb(io_base + DSP_READ_STATUS);
+    if (sources & 0x02) inb(io_base + DSP_IA);
+    const u8 active_source = playback.mode == BIT16 ? 0x02 : 0x01;
+    if (playback.active && (sources & active_source)) {
+        if (playback.offset == playback.length || !sb16_play_block())
+            playback.active = false;
     }
-
-    memcpy(dma, stream_buff+buffer_index, (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size);
-    bytes_copied = (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size;
-    buffer_index += (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size;
-    remaining_length -= (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size;
-
-    legacy_sb16_stream();
 }
-
 
 void SB16::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
-    if (streaming || !found)
-        return;
+    const u32 source_rate = sample_rate_hz(hz);
+    struct pcm_source pcm = {};
+    void *samples;
+    if (source_rate > SB16_MAX_RATE) {
+        u64 stereo_bytes = 0;
+        i16 *stereo_pcm = copy_stereo_pcm(mode, stereo, buffer, length, stereo_bytes);
+        if (!stereo_pcm) return;
+        if (!pcm_source_init(&pcm, stereo_pcm, stereo_bytes, source_rate, SB16_MAX_RATE)) {
+            kfree(stereo_pcm);
+            return;
+        }
+        samples = stereo_pcm;
+        mode = BIT16;
+        stereo = true;
+        length = pcm.bytes;
+    } else {
+        samples = kmalloc(length);
+        if (samples) memcpy(samples, buffer, length);
+        free_sound_buffer(buffer);
+        if (!samples) return;
+    }
 
-    dma = (void *)sb16_dma.virtual_address;
-    void *new_buffer = kmalloc(length);
-    memcpy(new_buffer, buffer, length);
-    if ((u64)buffer < 0xFFFF800000000000)
-        free(buffer, false);
-    else
-        kfree(buffer);
+    const u64 flags = lock_irqs();
+    sb16_reap_playback();
+    if (playback.active) {
+        kfree(samples);
+    } else {
+        playback.buffer = samples;
+        playback.pcm = pcm;
+        playback.length = length;
+        const u16 rate = pcm.samples ? SB16_MAX_RATE : source_rate;
+        playback.mode = mode;
+        playback.stereo = stereo;
 
-    buffer = new_buffer;
-
-    if (mode == BIT8)
-        buffer_size = 0xFFFF;
-    else 
-        buffer_size = 0xFFFC;
-
-    stream_buff = buffer;
-    memcpy(dma, buffer, (length < buffer_size) ? (length % buffer_size) : buffer_size);
-    bytes_copied = (length < buffer_size) ? (length % buffer_size) : buffer_size;
-    buffer_index += (length < buffer_size) ? (length % buffer_size) : buffer_size;
-    streaming = true;
-    remaining_length = length - ((length < buffer_size) ? (length % buffer_size) : buffer_size);
-
-    rate = sample_rate_hz(hz);
-    current_mode = mode;
-    current_stereo = stereo;
-
-    cycles = (length + (buffer_size-1)) / buffer_size;
-    if (device.legacy) {
-        legacy_sb16_stream();
-    } 
+        // DSP 4.x takes the frame rate directly, including for stereo.
+        playback.active = sb16_write(io_base, 0xD1) && sb16_write(io_base, 0x41) &&
+                          sb16_write(io_base, static_cast<u8>(rate >> 8)) &&
+                          sb16_write(io_base, static_cast<u8>(rate)) &&
+                          sb16_play_block();
+        sb16_reap_playback();
+    }
+    unlock_irqs(flags);
 }
-
-
 
 bool SB16::poll_stop(void) {
-    if (!streaming)
-        return true;
-    else
-        return false;
+    return !playback.active;
 }
-
 
 #define MIXER_VOL 0x22
 
-
-static inline void set_sb16_master_vol(u8 left, u8 right) {
-    if (left > 15) left = 15;
-    if (right > 15) right = 15;
-
-    outb(io_base+DSP_MIXER, MIXER_VOL);
-    outb(io_base+DSP_MIXER_DATA, (left << 4) | right);
-}
-
 void SB16::set_volume(u32 amt) {
-    if (!device.legacy)
-        return;
-
     if (amt > 100) amt = 100;
-
-    u8 val = (u8)((amt * 15 + 50) / 100);
-
-    set_sb16_master_vol(val, val);
+    const u8 level = (amt * 15 + 50) / 100;
+    const u64 flags = lock_irqs();
+    sb16_mixer_write(MIXER_VOL, (level << 4) | level);
+    unlock_irqs(flags);
 }
-
-
-
 
 u32 SB16::get_vol(void) {
-    if (!device.legacy)
-        return 0;
-
-    outb(io_base+DSP_MIXER, MIXER_VOL);
-    const u8 volume = inb(io_base + DSP_MIXER_DATA);
+    const u64 flags = lock_irqs();
+    const u8 volume = sb16_mixer_read(MIXER_VOL);
+    unlock_irqs(flags);
     const u32 channel_sum = (volume >> 4) + (volume & 0x0F);
     return (channel_sum * 100 + 15) / 30;
 }
 
-
-
 void SB16::stop_playback(void) {
-    if (!streaming)
-        return;
-    if (!device.legacy) {
-        cycles = 0;
-        return;
+    const u64 flags = lock_irqs();
+    if (playback.active) {
+        const bool bit16 = playback.mode == BIT16;
+        outb(bit16 ? 0xD4 : 0x0A, 0x05);
+        sb16_write(io_base, bit16 ? 0xD5 : 0xD0);
+        inb(io_base + (bit16 ? DSP_IA : DSP_READ_STATUS));
+        playback.active = false;
     }
-
-    const bool bit8 = current_mode == BIT8;
-    outb(io_base + DSP_WRITE, bit8 ? 0xD0 : 0xD5); // Pause the DSP's DMA transfer.
-    outb(bit8 ? 0x0A : 0xD4, 0x05); // Mask DMA channel 1 or 5.
-    sb16_acknowledge_irq();
-    sb16_finish_stream();
+    sb16_reap_playback();
+    unlock_irqs(flags);
 }

@@ -1,9 +1,33 @@
+#include <limits.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include "sys.h"
 #include "stdio.h"
 
 const char *digits = "0123456789";
+
+int atoi(const char *text) {
+    while (*text == ' ' || (*text >= '\t' && *text <= '\r'))
+        ++text;
+
+    const bool negative = *text == '-';
+    if (negative || *text == '+')
+        ++text;
+
+    const unsigned int limit = negative ? 0u - (unsigned int)INT_MIN : (unsigned int)INT_MAX;
+    unsigned int value = 0;
+    while (*text >= '0' && *text <= '9') {
+        const unsigned int digit = *text - '0';
+        if (value > (limit - digit) / 10u)
+            return negative ? INT_MIN : INT_MAX;
+        value = value * 10u + digit;
+        ++text;
+    }
+
+    if (negative && value == limit)
+        return INT_MIN;
+    return negative ? -(int)value : (int)value;
+}
 
 int printf(const char *format, ...) {
     char output[256];
@@ -143,57 +167,77 @@ u32 supported_hz[7] = {
 #define BIT16 1
 
 void play_song(char *file) {
-   
-    int fd = fs_open(file, RD_WR, 0666);
+    int fd = fs_open(file, RD_ONLY, 0);
+    if (fd < 0) {
+        printf("stdio: play_song(): cannot open %s\n", file);
+        return;
+    }
+
     struct fs_stat st;
-    if (fs_stat(file, &st) != 0) {
-        printf("stdio: play_song(): failed to get stat for file %s\n", file);
-        fs_close(fd);
-        return;
-    }
+    wav_header_t header = {0};
+    const u64 riff_size = offsetof(wav_header_t, fmt);
+    const u64 format_offset = offsetof(wav_header_t, AudioFormat);
+    const u64 format_size = sizeof(header) - format_offset;
+    if (fs_stat(file, &st) != 0 || fs_read(fd, &header, riff_size) != (i64)riff_size ||
+        memcmp(header.riff, "RIFF", 4) || memcmp(header.wave, "WAVE", 4))
+        goto invalid;
 
-    u64 index = 0;
-    u64 size = st.size;
-    char *file_buff = (char *)malloc(size);
+    const u64 end = (u64)header.SizeMinus8 + 8;
+    if (end > st.size)
+        goto invalid;
 
-    fs_read(fd, file_buff, size);
+    bool have_format = false;
+    u64 data_offset = 0;
+    u32 data_size = 0;
+    for (u64 offset = riff_size; offset + 8 <= end;) {
+        struct { char id[4]; u32 size; } chunk;
+        if (fs_seek(fd, offset, SEEK_SET) < 0 || fs_read(fd, &chunk, sizeof(chunk)) != sizeof(chunk))
+            goto invalid;
+        offset += sizeof(chunk);
+        const u64 padded_size = (u64)chunk.size + (chunk.size & 1);
+        if (padded_size > end - offset)
+            goto invalid;
 
-    wav_header_t *header = (wav_header_t *)file_buff;
-
-    if (header->BitsPerSample != 8 && header->BitsPerSample != 16) {
-        printf("stdio: play_song(): unsupported bit format in file %s\n", file);
-        free(file_buff);
-        return;
-    }
-
-
-    if (header->Channels != 1 && header->Channels != 2) {
-        printf("stdio: play_song(): unsupported number of channels in file %s\n", file);
-        free(file_buff);
-        return;
-    }
-
-
-    u8 mode = (header->BitsPerSample == 8) ? BIT8 : BIT16;
-    bool stereo = (header->Channels == 2);
-    u8 hz = 0xFF;
-
-    for (u8 i = 0; i < 7; i++) {
-        if (supported_hz[i] == header->SampleRate) {
-            hz = i;
-            break;
+        if (!have_format && !memcmp(chunk.id, "fmt ", 4)) {
+            if (chunk.size < format_size ||
+                fs_read(fd, (char *)&header + format_offset, format_size) != (i64)format_size)
+                goto invalid;
+            have_format = true;
+        } else if (!data_offset && !memcmp(chunk.id, "data", 4)) {
+            data_offset = offset;
+            data_size = chunk.size;
         }
+        if (have_format && data_offset)
+            break;
+        offset += padded_size;
     }
 
-    if (hz == 0xFF) {
-        printf("stdio: play_song(): unsupported hz %u in file %s\n", header->SampleRate, file);
-        free(file_buff);
-        return;
+    if (!have_format || !data_size || header.AudioFormat != 1 ||
+        (header.Channels != 1 && header.Channels != 2) ||
+        (header.BitsPerSample != 8 && header.BitsPerSample != 16) ||
+        data_size % (header.Channels * (header.BitsPerSample / 8)))
+        goto invalid;
+
+    u8 hz = 0;
+    while (hz < sizeof(supported_hz) / sizeof(supported_hz[0]) &&
+           supported_hz[hz] != header.SampleRate)
+        ++hz;
+    if (hz == sizeof(supported_hz) / sizeof(supported_hz[0]) || fs_seek(fd, data_offset, SEEK_SET) < 0)
+        goto invalid;
+
+    void *pcm = malloc(data_size);
+    if (!pcm)
+        goto invalid;
+    i64 bytes = fs_read(fd, pcm, data_size);
+    if (bytes != data_size) {
+        free(pcm);
+        goto invalid;
     }
+    fs_close(fd);
+    stream(hz, header.BitsPerSample == 8 ? BIT8 : BIT16, header.Channels == 2, pcm, data_size);
+    return;
 
-    void *new_buff = malloc(size-44);
-    memcpy(new_buff, file_buff+44, size-44);
-    free(file_buff);
-
-    stream(hz, mode, stereo, new_buff, size-44);
+invalid:
+    fs_close(fd);
+    printf("stdio: play_song(): cannot load PCM WAV %s\n", file);
 }

@@ -2,7 +2,6 @@ BITS 64
 
 extern APIC_base
 extern SB_handler
-global dma_addr
 global get_irq_addr
 
 extern former_cs
@@ -10,10 +9,6 @@ extern former_rflags
 extern former_rip
 extern former_rsp
 extern former_ss
-
-
-dma_addr dq 0
-
 
 
 get_irq_addr:
@@ -37,8 +32,14 @@ sb_irq:
     push r13
     push r14
     push r15
-    
+    cld
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 512
+    fxsave64 [rsp]
     call SB_handler
+    fxrstor64 [rsp]
+    mov rsp, rbp
 
     mov rax, [rel APIC_base]
     mov dword [rax + 0xB0], 0
