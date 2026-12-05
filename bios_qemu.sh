@@ -16,6 +16,7 @@ BOOTLOADER=""
 usage() {
     printf 'Usage: %s [--no-run] [--no-build] [-no-gcc] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
     printf '  -no-gcc, --no-gcc   Copy shell/ without gcc/ and binutils-gdb/\n'
+    printf '  BIOS_AUDIO_BACKEND sets the QEMU audio backend (default: none)\n'
 }
 
 EXTRA_QEMU_ARGS=()

@@ -42,8 +42,8 @@ extern "C" void set_volume(u32 amt) {
 
 extern "C" void stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length) {
     if (muted) {
-        set_volume(volume);
         muted = false;
+        set_volume(volume);
     }
     sdev->stream(hz, mode, stereo, buffer, length);
 }
@@ -88,6 +88,8 @@ extern "C" pci_address_snd get_snd_pci(void) {
 
 extern "C" void stop_playback(void) {
     sdev->stop_playback();
+    if (muted)
+        return;
     volume = get_volume();
     set_volume(0);
     muted = true;

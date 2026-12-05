@@ -324,6 +324,7 @@ void TetrominoObject::DrawObj(void) {
                     object = nullptr;
                     type->statistics++;
                     check_rows();
+                    beep(550, 200);
                     break;
                 } else {
                     ObjBlocks[i].timeout = true;

@@ -398,21 +398,7 @@ int main() {
 
                     case 12: {
                         char *file = make_str(command+size+1);
-                        int fd = fs_open(file, RD_WR, 0666);
-                        struct fs_stat st;
-                        if (fs_stat(file, &st) != 0) {
-                            printf("write: failed to get stat for file %s\n", file);
-                            fs_close(fd);
-                            break;;
-                        }
-
-                        u64 index = 0;
-                        u64 size = st.size;
-                        char *file_buff = (char *)malloc(size);
-
-                        fs_read(fd, file_buff, size);
-
-                        stream(0, 0, false, file_buff, size);
+                        play_song(file);
                         goto exit;
                     }
 

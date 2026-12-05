@@ -175,6 +175,7 @@ void free_dma(u64 Base) {
     EFI_MEMORY_DESCRIPTOR allocation = {0};
     allocation.VirtualStart = Base;
     allocation.NumberOfPages = ptr->SizeInPages;
+    u64 pages = ptr->SizeInPages;
     PAGING_LOOKUP_DESCRIPTOR lookup = paging_lookup(allocation.VirtualStart, KernelPML4);
     allocation.PhysicalStart = lookup.physical_address;
     free_pages(allocation.PhysicalStart, allocation.NumberOfPages);
@@ -216,8 +217,8 @@ void free_dma(u64 Base) {
 
     }
 
-    destroy_mapping(Base, ptr->SizeInPages, KernelPML4);
-    flush_pages(Base, ptr->SizeInPages);
+    destroy_mapping(Base, pages, KernelPML4);
+    flush_pages(Base, pages);
 
     spin_unlock(&dma_lock);
 }

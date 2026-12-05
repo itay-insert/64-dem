@@ -126,3 +126,74 @@ int printf(const char *format, ...) {
 #undef EMIT
     return count;
 }
+
+
+
+u32 supported_hz[7] = {
+    8000,
+    11025,
+    16000,
+    22050,
+    32000,
+    44100,
+    48000
+};
+
+#define BIT8 0
+#define BIT16 1
+
+void play_song(char *file) {
+   
+    int fd = fs_open(file, RD_WR, 0666);
+    struct fs_stat st;
+    if (fs_stat(file, &st) != 0) {
+        printf("stdio: play_song(): failed to get stat for file %s\n", file);
+        fs_close(fd);
+        return;
+    }
+
+    u64 index = 0;
+    u64 size = st.size;
+    char *file_buff = (char *)malloc(size);
+
+    fs_read(fd, file_buff, size);
+
+    wav_header_t *header = (wav_header_t *)file_buff;
+
+    if (header->BitsPerSample != 8 && header->BitsPerSample != 16) {
+        printf("stdio: play_song(): unsupported bit format in file %s\n", file);
+        free(file_buff);
+        return;
+    }
+
+
+    if (header->Channels != 1 && header->Channels != 2) {
+        printf("stdio: play_song(): unsupported number of channels in file %s\n", file);
+        free(file_buff);
+        return;
+    }
+
+
+    u8 mode = (header->BitsPerSample == 8) ? BIT8 : BIT16;
+    bool stereo = (header->Channels == 2);
+    u8 hz = 0xFF;
+
+    for (u8 i = 0; i < 7; i++) {
+        if (supported_hz[i] == header->SampleRate) {
+            hz = i;
+            break;
+        }
+    }
+
+    if (hz == 0xFF) {
+        printf("stdio: play_song(): unsupported hz %u in file %s\n", header->SampleRate, file);
+        free(file_buff);
+        return;
+    }
+
+    void *new_buff = malloc(size-44);
+    memcpy(new_buff, file_buff+44, size-44);
+    free(file_buff);
+
+    stream(hz, mode, stereo, new_buff, size-44);
+}

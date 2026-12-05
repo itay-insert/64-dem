@@ -458,9 +458,6 @@ bool current_stereo = false;
 u64 remaining_length = 0;
 u64 bytes_copied = 0;
 
-bool legacy = false;
-
-
 void legacy_sb16_stream(void) {
     if (cycles == 0)
         return;
@@ -519,13 +516,29 @@ void legacy_sb16_stream(void) {
     cycles--;
 }
 
+static void sb16_acknowledge_irq(void) {
+    inb(io_base + (current_mode == BIT8 ? DSP_READ_STATUS : DSP_IA));
+}
+
+static void sb16_finish_stream(void) {
+    cycles = 0;
+    buffer_index = 0;
+    kfree(stream_buff);
+    stream_buff = nullptr;
+    streaming = false;
+}
+
 extern "C" void SB_handler(void) {
+    outb(io_base + DSP_MIXER, 0x82);
+    const u8 irq_source = current_mode == BIT8 ? 0x01 : 0x02;
+    if (!(inb(io_base + DSP_MIXER_DATA) & irq_source))
+        return;
+    sb16_acknowledge_irq();
+
+    if (!streaming)
+        return;
     if (cycles == 0) {
-        if (legacy)
-            inb(io_base + ((current_mode == BIT8) ? DSP_READ_STATUS : DSP_IA));
-        streaming = false;
-        buffer_index = 0;
-        kfree(stream_buff);
+        sb16_finish_stream();
         return;
     }
 
@@ -534,10 +547,7 @@ extern "C" void SB_handler(void) {
     buffer_index += (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size;
     remaining_length -= (remaining_length < buffer_size) ? (remaining_length % buffer_size) : buffer_size;
 
-    if (legacy) {
-        legacy_sb16_stream();
-        inb(io_base + ((current_mode == BIT8) ? DSP_READ_STATUS : DSP_IA));
-    }
+    legacy_sb16_stream();
 }
 
 
@@ -565,7 +575,6 @@ void SB16::stream(SampleRate hz, u8 mode, bool stereo, void *buffer, u64 length)
     bytes_copied = (length < buffer_size) ? (length % buffer_size) : buffer_size;
     buffer_index += (length < buffer_size) ? (length % buffer_size) : buffer_size;
     streaming = true;
-    legacy = device.legacy;
     remaining_length = length - ((length < buffer_size) ? (length % buffer_size) : buffer_size);
 
     rate = sample_rate_hz(hz);
@@ -618,14 +627,24 @@ u32 SB16::get_vol(void) {
         return 0;
 
     outb(io_base+DSP_MIXER, MIXER_VOL);
-    u8 volume = inb(io_base+DSP_MIXER_DATA);
-
-    u32 prec = (u32)((u32)volume * 100 + 7) / 15;
-    return prec;
+    const u8 volume = inb(io_base + DSP_MIXER_DATA);
+    const u32 channel_sum = (volume >> 4) + (volume & 0x0F);
+    return (channel_sum * 100 + 15) / 30;
 }
 
 
 
 void SB16::stop_playback(void) {
-    cycles = 0;
+    if (!streaming)
+        return;
+    if (!device.legacy) {
+        cycles = 0;
+        return;
+    }
+
+    const bool bit8 = current_mode == BIT8;
+    outb(io_base + DSP_WRITE, bit8 ? 0xD0 : 0xD5); // Pause the DSP's DMA transfer.
+    outb(bit8 ? 0x0A : 0xD4, 0x05); // Mask DMA channel 1 or 5.
+    sb16_acknowledge_irq();
+    sb16_finish_stream();
 }

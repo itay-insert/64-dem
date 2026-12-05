@@ -62,9 +62,13 @@ extern "C" int main() {
         return 1;
     }
 
-
+    stop_playback();
+    play_song("TETRIS.ELF");
 
     while (1) {
+
+        if (stop_poll())
+            play_song("TETRIS.ELF");
 
         u8 scancode = 0;
 
@@ -99,6 +103,7 @@ extern "C" int main() {
     }
 
     exit:
+        stop_playback();
         restore_stdout();
         clear_screen();
         cursor_Setpos(0, 0);

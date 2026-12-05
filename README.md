@@ -72,6 +72,11 @@ closest mode QEMU exposes above 800x600. The launcher leaves the CPU model
 unspecified so QEMU supplies its default CPUID configuration. Use `--cpu MODEL`
 only when a particular virtual CPU configuration is needed.
 
+The BIOS launcher and UEFI `--headless` mode default to muted audio. To
+capture or play audio in these modes, set `BIOS_AUDIO_BACKEND` for
+`bios_qemu.sh` or `QEMU_AUDIO_BACKEND` for `run-qemu.sh` to a QEMU backend
+such as `wav` or `pa`.
+
 ### Live CPU visualizer
 
 To stop at the UEFI bootloader's `efi_main` and watch the bootloader and kernel

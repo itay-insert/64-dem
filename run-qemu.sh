@@ -37,6 +37,7 @@ Environment variables:
   QEMU                 QEMU executable (default: qemu-system-x86_64)
   QEMU_CPU             QEMU CPU model (same as --cpu)
   QEMU_ACCEL           QEMU accelerator (same as --accel)
+  QEMU_AUDIO_BACKEND   QEMU audio backend (default: pa, or none with --headless)
   BOOTLOADER_IMAGE     Bootloader image (same as --bootloader)
   OVMF_CODE            Path to the OVMF code image
   OVMF_VARS            Optional path to the OVMF variables template
@@ -199,9 +200,9 @@ QEMU_ARGS=(
 )
 
 if [[ "$HEADLESS" == true ]]; then
-    AUDIO_BACKEND=none
+    AUDIO_BACKEND="${QEMU_AUDIO_BACKEND:-none}"
 else
-    AUDIO_BACKEND=pa
+    AUDIO_BACKEND="${QEMU_AUDIO_BACKEND:-pa}"
 fi
 
 if [[ -n "$CPU_MODEL" ]]; then

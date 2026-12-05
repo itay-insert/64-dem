@@ -183,6 +183,25 @@ static inline void print_pci_address(pci_address_t address) {
 (unsigned int)address.device, (unsigned int)address.function);
 }
 
+
+typedef struct {
+    char riff[4];
+    u32 SizeMinus8;
+    char wave[4];
+    char fmt[4];
+    u32 FormatChunkSize;
+    u16 AudioFormat;
+    u16 Channels;
+    u32 SampleRate;
+    u32 ByteRate;
+    u16 BlockAlign;
+    u16 BitsPerSample;
+} __attribute__((packed)) wav_header_t;
+
+
+
+void play_song(char *file); 
+
 KERNEL_EXTERN_C_END
 
 #endif
