@@ -367,6 +367,12 @@ usb_device usb_controller::get_device(u8 port, TimerSource &timer) {
     u32 function = (u32)pci_address.function;
 
     int rests = port > ports_count ? RESET_SUCCESS : reset_port(port, timer);
+    if (rests == COMPANION_REQUIRED) {
+        ports[port - 1].connected = false;
+        printf("%s at %u:%u:%u.%u: handed off port %u to companion controller\n",
+               vendor, segment, bus, device, function, (u32)port);
+        return Device;
+    }
     if (rests != RESET_SUCCESS) {
         printf("%s at %u:%u:%u.%u: resetting port %b failed, error_code(%u): %s\n", vendor, 
             segment, 
@@ -662,7 +668,53 @@ void usb_controller::scan_hubs(TimerSource &timer, int capacity) {
     }
 }
 
+static void debounce_legacy_root_ports(usb_controller &host, TimerSource &timer) {
+    constexpr unsigned sample_ms = 25;
+    constexpr unsigned debounce_ms = 100;
+    constexpr unsigned timeout_ms = 500;
+    constexpr u32 connect = 1u << 0;
+    constexpr u32 connect_change = 1u << 1;
+    constexpr u32 ehci_owner = 1u << 13;
+    unsigned stable_ms[15] = {}; // EHCI supports up to 15 root ports. UHCI has two.
+    const bool ehci = host.controller_type == EHCI;
+
+    // Controller reset, port power and companion routing can all change CCS
+    // after the initial snapshot. Debounce all ports during the same wait.
+    for (unsigned elapsed = 0; ; elapsed += sample_ms) {
+        bool settled = true;
+        for (int i = 0; i < host.ports_count; ++i) {
+            auto &port = host.ports[i];
+            const u32 status = host.root_port_status(port.port_number);
+            const bool valid = status != 0xffffffffu && (ehci || status != 0xffffu);
+            const bool changed = (status & connect_change) || ((status ^ port.port_status) & connect);
+            port.port_status = status;
+            if (!valid || !elapsed || changed)
+                stable_ms[i] = 0;
+            else if (stable_ms[i] < debounce_ms)
+                stable_ms[i] += sample_ms;
+
+            const bool stable = stable_ms[i] >= debounce_ms;
+            port.connected = valid && stable && (status & connect) && !(ehci && (status & ehci_owner));
+            settled = settled && (!valid || stable);
+            if (valid)
+                host.acknowledge_port_change(port.port_number, status);
+        }
+        if (settled || elapsed == timeout_ms)
+            break;
+        wait_ms(timer, sample_ms);
+    }
+
+    for (int i = 0; i < host.ports_count; ++i) {
+        const auto &port = host.ports[i];
+        printf("USB.%s: root port %u PORTSC=0x%ux%s\n", host.vendor, (u32)port.port_number,
+               port.port_status, stable_ms[i] >= debounce_ms ? "" : " (unavailable or unstable)");
+    }
+}
+
 void usb_controller::scan_ports(TimerSource &timer) {
+    if (controller_type == EHCI || controller_type == UHCI)
+        debounce_legacy_root_ports(*this, timer);
+
     for (int i = 0; i < ports_count; i++) {
         if (ports[i].connected) {
             usb_device enumerated = get_device(ports[i].port_number, timer);

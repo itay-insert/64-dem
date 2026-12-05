@@ -82,6 +82,10 @@ ehci_controller::ehci_controller() { // initialize the ehci_controller fields
 
 #define W1C_MASK (CSC | PEC | OCC)
 
+static constexpr u32 EHCI_HCSPARAMS_PPC = 1u << 4;
+static constexpr u32 EHCI_BIOS_OWNED = 1u << 16;
+static constexpr u32 EHCI_OS_OWNED = 1u << 24;
+
 #define ASS (1u << 15)
 
 #define EHCI_USBCMD_IAAD  (1u << 6)
@@ -89,52 +93,68 @@ ehci_controller::ehci_controller() { // initialize the ehci_controller fields
 
 #define EHCI_QTD_ACTIVE   (1u << 7)
 
+static bool ehci_take_ownership(pci_address_t address, u8 capability, TimerSource &timer) {
+    // EHCI extended capabilities live in the conventional PCI config space.
+    for (unsigned remaining = 48; capability && remaining; --remaining) {
+        if (capability < 0x40 || (capability & 3))
+            return false;
+
+        u32 header;
+        if (pci_config_read(address, capability, 4, &header) != PCI_STATUS_SUCCESS ||
+            header == 0xffffffffu)
+            return false;
+
+        if ((header & 0xff) != 1) {
+            capability = (u8)(header >> 8);
+            continue;
+        }
+
+        if (capability > 0xf8)
+            return false;
+
+        const bool requested = (header & EHCI_BIOS_OWNED) != 0;
+        if (requested) {
+            if (pci_write8(address, capability + 3, 1) != PCI_STATUS_SUCCESS)
+                return false;
+
+            for (unsigned elapsed = 0; (header & EHCI_BIOS_OWNED) && elapsed < 1000; elapsed += 10) {
+                wait_ms(timer, 10);
+                header = pci_read32(address, capability);
+                if (header == 0xffffffffu)
+                    return false;
+            }
+
+            if (header & EHCI_BIOS_OWNED) {
+                printf("EHCI: BIOS handoff timed out, forcing release\n");
+                if (pci_write8(address, capability + 2, 0) != PCI_STATUS_SUCCESS)
+                    return false;
+            }
+        }
+
+        // USBLEGCTLSTS contains the BIOS SMI enables.
+        if (pci_write32(address, capability + 4, 0) != PCI_STATUS_SUCCESS)
+            return false;
+        const u32 ownership = pci_read32(address, capability);
+        return !(ownership & EHCI_BIOS_OWNED) && (!requested || (ownership & EHCI_OS_OWNED));
+    }
+    return capability == 0;
+}
+
 int ehci_controller::controller_init(TimerSource &timer) {
     states = nullptr;
     state_count = 0;
 
+    if (!controller.io_base) {
+        printf("EHCI: missing MMIO BAR\n");
+        return 1;
+    }
     volatile ehci_cap_regs_t *cap_regs = (volatile ehci_cap_regs_t *)controller.io_base; // ehci_cap_regs is at controller.io_base
     volatile ehci_op_regs_t *op_regs = (volatile ehci_op_regs_t *)(controller.io_base + cap_regs->cap_length); // adding cap_length to get op_regs base
 
-    u32 hcc = cap_regs->hcc_params;
-    u8 eecp = (hcc >> 8) & 0xFF; // PCI config offset of first EHCI capability
-    bool supports_64_bit = (hcc & 1) != 0; // check bit 0 of hcc for 64-bit support
-
-
-    // ehci Ownership obtaining if needed
-    while (eecp) {
-        u32 header;
-        if (pci_config_read(controller.pci_address, eecp, 4, &header) != PCI_STATUS_SUCCESS) 
-            return 1;
-
-        u8 capability_id = header & 0xFF; // read the capability_id from pci at offset eecp
-        u8 next = (header >> 8) & 0xFF;
-
-        if (capability_id == 1) {
-            if (pci_write8(controller.pci_address, eecp+3, 1) != PCI_STATUS_SUCCESS) // take Ownership by writing 1 to pci at controller.pci_address, offset eecp+3
-                return 1;
-
-            int ms_target = 1000; // set 1 second timeout, 1000 ms = sec
-            int ms_count = 0;
-            while (pci_read8(controller.pci_address, eecp+2) & 1) { // PCI read to check whether Ownership was obtained
-                if (ms_count == ms_target)
-                    break;
-                wait_ms(timer, 1);
-                ms_count++;
-            } 
-
-            if (!(pci_read8(controller.pci_address, eecp+2) & 1)) {
-                printf("EHCI: Ownership successfully obtained from bios\n");
-                if (pci_write32(controller.pci_address, eecp+4, 0) != PCI_STATUS_SUCCESS) // pci write to disable USB SMI
-                    return 1; // return failure if failed
-                break;
-            } else {
-                printf("EHCI: Ownership TakeOver failed\n");
-                return 1; // return failure if Ownership TakeOver failed
-            }
-        } else 
-            eecp = next;
-            
+    const u8 eecp = (u8)(cap_regs->hcc_params >> 8);
+    if (!ehci_take_ownership(controller.pci_address, eecp, timer)) {
+        printf("EHCI: BIOS ownership handoff failed\n");
+        return 1;
     }
 
     USBCMD &= ~1u; // clear bit 0 in the USBCMD register to send a stop/halt command
@@ -187,7 +207,7 @@ int ehci_controller::controller_init(TimerSource &timer) {
     
     PERIODICLISTBASE = (u32)PerFrameList.physical_address;
 
-    dma_ret AsyncHeadAlloc = allocate_dma(64);
+    dma_ret AsyncHeadAlloc = allocate_dma(sizeof(ehci_qh));
 
     if (AsyncHeadAlloc.status != 0 || AsyncHeadAlloc.physical_address > 0xFFFFFFFF || (AsyncHeadAlloc.physical_address & 0x1F)) {
         printf("EHCI: failed to allocate async head QH\n");
@@ -206,13 +226,14 @@ int ehci_controller::controller_init(TimerSource &timer) {
         (2u << 12) | // High-speed dummy head
         (64u << 16); // maximum packet size
 
-    async_head->endpoint_capabilities = 0;
+    async_head->endpoint_capabilities = 1u << 30; // One transaction per microframe.
 
     async_head->current_qtd = 0;
     async_head->next_qtd = 1;
     async_head->alternate_next_qtd = 1;
-    async_head->token = 0;
+    async_head->token = 1u << 6; // Halted dummy overlay.
 
+    asm volatile("mfence" ::: "memory");
     ASYNCLISTADDR = async_head_phys;
     // The periodic list contains only terminated entries. Keeping it enabled
     // advances FRINDEX without submitting any transfers.
@@ -258,7 +279,20 @@ int ehci_controller::controller_init(TimerSource &timer) {
         printf("EHCI: frame_index not advancing\n");
         return 1;
     }
-    
+
+    const u32 port_params = cap_regs->hcs_params;
+    if (port_params & EHCI_HCSPARAMS_PPC) {
+        const unsigned count = port_params & 0x0f;
+        for (unsigned i = 0; i < count; ++i) {
+            const u32 status = op_regs->port_status[i];
+            if (!(status & (POWER | OCA)))
+                op_regs->port_status[i] = (status & ~W1C_MASK) | POWER;
+        }
+        (void)op_regs->config_flag;
+        // Allow the port power switches to stabilize before reading CCS.
+        wait_ms(timer, 20);
+    }
+
     return 0;
 
 }
@@ -350,9 +384,6 @@ int ehci_controller::reset_port(u8 port, TimerSource &timer) {
     if (status == 0xFFFFFFFF)
         return INVALID_STATUS;
 
-    if (!(status & CCS))
-        return NO_DEVICE;
-
     // deassert reset
     value = status & ~W1C_MASK;
     value &= ~(PE | PR);
@@ -431,11 +462,10 @@ u32 ehci_controller::root_port_status(u8 port) {
 
 void ehci_controller::acknowledge_port_change(u8 port, u32 status) {
     if (!port || port > ports_count || status == 0xffffffffu) return;
-    // PORTSC.PE is write-one-to-disable; do not echo it while clearing W1C flags.
+    // Preserve port enable and other control bits while acknowledging changes.
     const u32 changes = status & W1C_MASK;
     if (changes)
-        *(volatile u32 *)port_to_address(port) =
-            (status & ~(W1C_MASK | PE | PR | FPR)) | changes;
+        *(volatile u32 *)port_to_address(port) = status;
 }
 
 bool ehci_controller::retire_port(u8 port, TimerSource &timer) {

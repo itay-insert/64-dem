@@ -19,7 +19,8 @@
 
 #define UHCI_CMD_RS       0x0001
 #define UHCI_CMD_HCRESET  0x0002
-#define UHCI_CMD_GRESET   0x0004
+#define UHCI_CMD_CF       0x0040
+#define UHCI_CMD_MAXP     0x0080
 
 #define UHCI_STS_HCH      0x0020
 
@@ -27,11 +28,10 @@
 #define UHCI_FRAME_COUNT 1024
 #define UHCI_LINK_TERMINATE 0x00000001
 
-#define UHCI_CMD_RS 0x0001
-#define UHCI_STS_HCH 0x0020
-
 #define CLEAR_PE ~(PE | UHCI_W1C_MASK | UHCI_WZ_MASK)
 
+static constexpr u16 UHCI_USBLEGSUP = 0xc0;
+static constexpr u16 UHCI_USBLEGSUP_RWC = 0x8f00;
 
 typedef enum {
     UHCI_USBCMD = 0x00,  // USB command
@@ -102,6 +102,16 @@ int uhci_controller::controller_init(TimerSource &timer) {
     printf("UHCI I/O base: 0x%w\n", (u16)controller.io_base);
 
     u16 base = (u16)controller.io_base;
+    if (!base || inw(base + UHCI_USBSTS) == 0xffffu) {
+        printf("UHCI: I/O registers unavailable\n");
+        return 1;
+    }
+
+    // Disable BIOS legacy emulation and clear its pending write-one-to-clear flags.
+    if (pci_write16(controller.pci_address, UHCI_USBLEGSUP, UHCI_USBLEGSUP_RWC) != PCI_STATUS_SUCCESS) {
+        printf("UHCI: failed to disable BIOS legacy support\n");
+        return 1;
+    }
 
     outw(base+UHCI_USBCMD, 0);   // send command 0 to USBCMD to halt the controller
 
@@ -110,7 +120,7 @@ int uhci_controller::controller_init(TimerSource &timer) {
     u64 start = timer.read();
     u64 duration = timer.read_freq() / 100;
 
-    while (timer.read() - start < duration) {
+    while (((timer.read() - start) & timer.max_ticks) < duration) {
         if (inw(base+UHCI_USBSTS) & UHCI_STS_HCH) {   // 10 ms timeout for halting
             halted = true;
             break;
@@ -130,7 +140,7 @@ int uhci_controller::controller_init(TimerSource &timer) {
 
     start = timer.read();
 
-    while (timer.read() - start < duration) {
+    while (((timer.read() - start) & timer.max_ticks) < duration) {
         if (!(inw(base+UHCI_USBCMD) & UHCI_CMD_HCRESET)) { // 10 ms timeout for reset
             reset = true;
             break;
@@ -149,7 +159,7 @@ int uhci_controller::controller_init(TimerSource &timer) {
 
     outw(base+UHCI_FRNUM, 0); // reset the Frame Number
 
-    outw(base+UHCI_SOFMOD, 64); // set the Start Of Frame value to 64
+    outb(base+UHCI_SOFMOD, 64); // Set the 8-bit Start Of Frame register.
 
     dma_ret ret = allocate_dma(4096); // allocate the 4kb Frame List
     if (ret.status != 0) {
@@ -172,14 +182,13 @@ int uhci_controller::controller_init(TimerSource &timer) {
     outl(base+UHCI_FLBASEADD, (u32)frame_phys); // pass the frame list 
     // physical address to the FLBASEADD register
 
-    outw(base+UHCI_USBCMD, UHCI_CMD_RS); // send the UHCI_CMD_RS command to USBCMD to
-    // start the controller
+    outw(base+UHCI_USBCMD, UHCI_CMD_RS | UHCI_CMD_CF | UHCI_CMD_MAXP);
 
     bool running = false;
 
     start = timer.read();
 
-    while (timer.read() - start < duration) {
+    while (((timer.read() - start) & timer.max_ticks) < duration) {
         if (!(inw(base+UHCI_USBSTS) & UHCI_STS_HCH)) { // 10 ms timeout for starting the controller
             running = true;
             break;

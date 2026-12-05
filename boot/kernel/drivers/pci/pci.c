@@ -142,14 +142,14 @@ int pci_config_write(pci_address_t address, u16 offset, u8 size, u32 value) {
                          ((u32)address.function << 8) | (offset & 0xfc);
     spin_lock(&legacy_config_lock);
     outl(0xcf8, config_address);
-    if (size == 4) {
+    // A full-dword RMW can acknowledge neighboring W1C status bits.
+    u16 data_port = 0xcfc + (offset & 3);
+    if (size == 1)
+        outb(data_port, (u8)value);
+    else if (size == 2)
+        outw(data_port, (u16)value);
+    else
         outl(0xcfc, value);
-    } else {
-        u32 old = inl(0xcfc);
-        u32 shift = (offset & 3) * 8;
-        u32 mask = (size == 1 ? 0xffu : 0xffffu) << shift;
-        outl(0xcfc, (old & ~mask) | ((value << shift) & mask));
-    }
     spin_unlock(&legacy_config_lock);
     return PCI_STATUS_SUCCESS;
 }
