@@ -1,0 +1,55 @@
+CC ?= gcc
+NASM ?= nasm
+OBJCOPY ?= objcopy
+OBJDIR ?= Build/64dem
+OUTPUT ?= ../../doom.elf
+DEM_LIB := ../../lib
+
+CPPFLAGS += -D_DEFAULT_SOURCE -DDOOMGENERIC_64DEM -DFEATURE_SOUND \
+            -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -iquote $(DEM_LIB)/include
+CFLAGS += -std=gnu11 -O2 -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
+          -ffunction-sections -fdata-sections -Werror=implicit-function-declaration
+
+DOOM := am_map d_event d_iwad d_items d_loop d_main d_mode d_net doomdef doomstat \
+        doomgeneric doom_dem dstrings dummy f_finale f_wipe g_game hu_lib hu_stuff \
+        i_cdmus i_dem_sound i_endoom i_input i_joystick i_scale i_sound i_system \
+        i_timer i_video info m_argv m_bbox m_cheat m_config m_controls m_fixed m_menu \
+        m_misc m_random memio p_ceilng p_doors p_enemy p_floor p_inter p_lights \
+        p_map p_maputl p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec \
+        p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main r_plane r_segs \
+        r_sky r_things s_sound sha1 sounds st_lib st_stuff statdump tables \
+        v_video w_checksum w_file w_file_stdc w_main w_wad wi_stuff z_zone
+
+OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(DOOM))) \
+        $(addprefix $(OBJDIR)/,entry.o sys.o dem_runtime.o vim_runtime.o dem_stdio.o)
+
+.PHONY: all
+all: $(OUTPUT)
+
+$(OUTPUT): $(OBJS) link.ld
+	$(CC) -nostdlib -static -no-pie $(LDFLAGS) \
+	    -Wl,--gc-sections,--build-id=none,-z,noexecstack,-T,link.ld \
+	    -o $@ $(OBJS) -lgcc
+
+$(OBJDIR):
+	mkdir -p $@
+
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJDIR)/entry.o: entry.asm | $(OBJDIR)
+	$(NASM) -f elf64 $< -o $@
+
+$(OBJDIR)/sys.o: $(DEM_LIB)/sys.asm | $(OBJDIR)
+	$(NASM) -f elf64 $< -o $@
+	$(OBJCOPY) --redefine-sym malloc=dem_alloc --redefine-sym free=dem_free \
+	    --redefine-sym realloc=dem_realloc $@
+
+$(OBJDIR)/vim_runtime.o: $(DEM_LIB)/vim_runtime.c | $(OBJDIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJDIR)/dem_stdio.o: stdio.c | $(OBJDIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dprintf=dem_console_printf -Dmalloc=dem_alloc \
+	    -Dfree=dem_free -Drealloc=dem_realloc -MMD -MP -c $< -o $@
+
+-include $(OBJS:.o=.d)
