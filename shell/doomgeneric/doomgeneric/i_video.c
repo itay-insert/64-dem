@@ -273,15 +273,24 @@ void I_InitGraphics (void)
     printf("I_InitGraphics: DOOM screen size: w x h: %d x %d\n", SCREENWIDTH, SCREENHEIGHT);
 
 
+    int max_scaling = s_Fb.xres / SCREENWIDTH;
+    if (s_Fb.yres / SCREENHEIGHT < max_scaling)
+        max_scaling = s_Fb.yres / SCREENHEIGHT;
+
     i = M_CheckParmWithArgs("-scaling", 1);
     if (i > 0) {
-        i = atoi(myargv[i + 1]);
-        fb_scaling = i;
+        fb_scaling = atoi(myargv[i + 1]);
+    } else {
+        fb_scaling = max_scaling;
+    }
+
+    if (fb_scaling < 1 || fb_scaling > max_scaling)
+        I_Error("I_InitGraphics: scaling factor %d is outside the supported range 1..%d",
+                fb_scaling, max_scaling);
+
+    if (i > 0) {
         printf("I_InitGraphics: Scaling factor: %d\n", fb_scaling);
     } else {
-        fb_scaling = s_Fb.xres / SCREENWIDTH;
-        if (s_Fb.yres / SCREENHEIGHT < fb_scaling)
-            fb_scaling = s_Fb.yres / SCREENHEIGHT;
         printf("I_InitGraphics: Auto-scaling factor: %d\n", fb_scaling);
     }
 

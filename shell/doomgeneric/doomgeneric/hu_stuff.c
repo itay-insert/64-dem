@@ -382,6 +382,8 @@ void HU_Start(void)
 
 void HU_Drawer(void)
 {
+    if (!headsupactive)
+        return;
 
     HUlib_drawSText(&w_message);
     HUlib_drawIText(&w_chat);
@@ -392,6 +394,8 @@ void HU_Drawer(void)
 
 void HU_Erase(void)
 {
+    if (!headsupactive)
+        return;
 
     HUlib_eraseSText(&w_message);
     HUlib_eraseIText(&w_chat);
@@ -404,6 +408,9 @@ void HU_Ticker(void)
 
     int i, rc;
     char c;
+
+    if (!headsupactive || plr == NULL)
+        return;
 
     // tick down message counter if message is up
     if (message_counter && !--message_counter)

@@ -234,7 +234,6 @@ bash "$ROOT_DIR/bios_qemu.sh" --no-run --no-build \
 QEMU_ARGS+=(
     -machine q35,pcspk-audiodev=spk
     -audiodev "$AUDIO_BACKEND,id=spk"
-    -device sb16,audiodev=spk,iobase=0x220,irq=7,dma=1,dma16=5
     -device AC97,audiodev=spk
     -device ich9-intel-hda,id=hda
     -device hda-duplex,bus=hda.0,audiodev=spk

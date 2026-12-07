@@ -8,6 +8,7 @@ DEM_LIB := ../../lib
 CPPFLAGS += -D_DEFAULT_SOURCE -DDOOMGENERIC_64DEM -DFEATURE_SOUND \
             -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -iquote $(DEM_LIB)/include
 CFLAGS += -std=gnu11 -O2 -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
+          -U_FORTIFY_SOURCE \
           -ffunction-sections -fdata-sections -Werror=implicit-function-declaration
 
 DOOM := am_map d_event d_iwad d_items d_loop d_main d_mode d_net doomdef doomstat \
@@ -34,7 +35,7 @@ $(OUTPUT): $(OBJS) link.ld
 $(OBJDIR):
 	mkdir -p $@
 
-$(OBJDIR)/%.o: %.c | $(OBJDIR)
+$(OBJDIR)/%.o: %.c Makefile.64dem | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(OBJDIR)/entry.o: entry.asm | $(OBJDIR)
@@ -45,10 +46,10 @@ $(OBJDIR)/sys.o: $(DEM_LIB)/sys.asm | $(OBJDIR)
 	$(OBJCOPY) --redefine-sym malloc=dem_alloc --redefine-sym free=dem_free \
 	    --redefine-sym realloc=dem_realloc $@
 
-$(OBJDIR)/vim_runtime.o: $(DEM_LIB)/vim_runtime.c | $(OBJDIR)
+$(OBJDIR)/vim_runtime.o: $(DEM_LIB)/vim_runtime.c Makefile.64dem | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(OBJDIR)/dem_stdio.o: stdio.c | $(OBJDIR)
+$(OBJDIR)/dem_stdio.o: stdio.c Makefile.64dem | $(OBJDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dprintf=dem_console_printf -Dmalloc=dem_alloc \
 	    -Dfree=dem_free -Drealloc=dem_realloc -MMD -MP -c $< -o $@
 

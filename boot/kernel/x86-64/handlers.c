@@ -43,7 +43,7 @@ extern int current_proccess;
 
 __attribute__((noreturn))
 void exception_handler(u64 vector, u64 error_code, u64 rip, u64 cs,
-                       u64 rflags, u64 cr2) {
+                       u64 rflags, u64 cr2, u64 fault_rsp) {
     char *name = vector < 32 ? exception_names[vector] : unknown_exception;
 
     printf("\nEXECPTION %lu: ", vector);
@@ -53,9 +53,11 @@ void exception_handler(u64 vector, u64 error_code, u64 rip, u64 cs,
            error_code, rip, cs, rflags);
     if (vector == 14)
         printf("cr2=0x%lx\n", cr2);
+    if (vector == 14 || vector == 8)
+        printf("fault_rsp=0x%lx\n", fault_rsp);
 
     printf("former_ss=0x%lx  former_cs=0x%lx  former_rip=0x%lx  former_rsp=0x%lx  former_rflags=0x%lx\n", former_ss, former_cs, former_rip, former_rsp, former_rflags);
-    if (active_proccesses > 0) {
+    if (active_proccesses > 0 && (cs & 3) == 3) {
         __asm__ volatile ("sti");
         terminate_procces(current_proccess);
     }

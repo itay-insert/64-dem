@@ -2180,9 +2180,16 @@ void G_DoPlayDemo (void)
                                   "/info/patches.php\n"
                         "    This appears to be %s.";
 
-        //I_Error(message, demoversion, G_VanillaVersionCode(),
-        printf(message, demoversion, G_VanillaVersionCode(),
-                         DemoVersionDescription(demoversion));
+        if (singledemo)
+            I_Error(message, demoversion, G_VanillaVersionCode(),
+                    DemoVersionDescription(demoversion));
+
+        printf("Skipping incompatible demo %s (version %i, expected %i).\n",
+               defdemoname, demoversion, G_VanillaVersionCode());
+        W_ReleaseLumpName(defdemoname);
+        demo_p = demobuffer = NULL;
+        D_AdvanceDemo();
+        return;
     }
     
     skill = *demo_p++; 

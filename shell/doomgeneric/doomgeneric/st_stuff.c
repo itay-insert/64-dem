@@ -335,6 +335,7 @@ static patch_t*		arms[6][2];
 
 // ready-weapon widget
 static st_number_t	w_ready;
+static int              largeammo = 1994; // means "n/a"
 
  // in deathmatch only, summary of frags stats
 static st_number_t	w_frags;
@@ -739,6 +740,7 @@ void ST_updateFaceWidget(void)
     {
 	if (plyr->damagecount
 	    && plyr->attacker
+	    && plyr->mo
 	    && plyr->attacker != plyr->mo)
 	{
 	    // being attacked
@@ -861,18 +863,36 @@ void ST_updateFaceWidget(void)
 
 }
 
+static int *ST_readyAmmoPointer(void)
+{
+    ammotype_t ammo;
+
+    if (plyr == NULL || (unsigned) plyr->readyweapon >= NUMWEAPONS)
+        return NULL;
+
+    ammo = weaponinfo[plyr->readyweapon].ammo;
+    if (ammo == am_noammo)
+        return &largeammo;
+    if ((unsigned) ammo >= NUMAMMO)
+        return NULL;
+
+    return &plyr->ammo[ammo];
+}
+
 void ST_updateWidgets(void)
 {
-    static int	largeammo = 1994; // means "n/a"
     int		i;
+    int *readyammo = ST_readyAmmoPointer();
+
+    if (readyammo == NULL)
+    {
+        return;
+    }
 
     // must redirect the pointer if the ready weapon has changed.
     //  if (w_ready.data != plyr->readyweapon)
     //  {
-    if (weaponinfo[plyr->readyweapon].ammo == am_noammo)
-	w_ready.num = &largeammo;
-    else
-	w_ready.num = &plyr->ammo[weaponinfo[plyr->readyweapon].ammo];
+    w_ready.num = readyammo;
     //{
     // static int tic=0;
     // static int dir=-1;
@@ -931,7 +951,8 @@ void ST_Ticker (void)
     st_clock++;
     st_randomnumber = M_Random();
     ST_updateWidgets();
-    st_oldhealth = plyr->health;
+    if (plyr != NULL)
+        st_oldhealth = plyr->health;
 
 }
 
@@ -1205,6 +1226,12 @@ void ST_initData(void)
 
     int		i;
 
+    if (consoleplayer < 0 || consoleplayer >= MAXPLAYERS)
+    {
+        I_Error("ST_initData: console player index is out of bounds");
+        return;
+    }
+
     st_firsttime = true;
     plyr = &players[consoleplayer];
 
@@ -1237,13 +1264,20 @@ void ST_createWidgets(void)
 {
 
     int i;
+    int *readyammo = ST_readyAmmoPointer();
+
+    if (readyammo == NULL)
+    {
+        I_Error("ST_createWidgets: player or ready weapon ammo is invalid");
+        return;
+    }
 
     // ready weapon ammo
     STlib_initNum(&w_ready,
 		  ST_AMMOX,
 		  ST_AMMOY,
 		  tallnum,
-		  &plyr->ammo[weaponinfo[plyr->readyweapon].ammo],
+		  readyammo,
 		  &st_statusbaron,
 		  ST_AMMOWIDTH );
 

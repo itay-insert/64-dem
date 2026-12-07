@@ -231,10 +231,11 @@ common_exception:
     mov rcx, [rsp + 144]       ; saved CS
     mov r8,  [rsp + 152]       ; saved RFLAGS
     mov r9, cr2                ; meaningful for #PF, harmless otherwise
-    
-    and rsp, -16
+    mov r10, [rsp + 160]       ; saved RSP (the faulting context)
 
-    
+    and rsp, -16
+    sub rsp, 16               ; stack argument and call-site alignment
+    mov [rsp], r10
     call exception_handler
 
 .halt:
