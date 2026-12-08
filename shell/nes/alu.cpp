@@ -1,6 +1,18 @@
 #include "alu.hpp"
 
 
+#define PF_C (1 << 0)
+#define PF_Z (1 << 1)
+#define PF_V (1 << 6)
+#define PF_N (1 << 7)
+#define PF_D (1 << 3)
+
+static inline void check(u8 a) {
+    if (a & 0x80) {
+        pflags |= PF_N;
+    }
+}
+
 ALU::ALU() {
     a = nullptr;
     b = nullptr;
@@ -24,16 +36,19 @@ void ALU::BitwiseUnit(u8 op) {
     switch (op) {
         case 0: {
             *a &= *b; // and
+            check(*a);
             break;
         }
 
         case 1: {
             *a |= *b; // or
+            check(*a);
             break;
         }
 
         case 2: {
             *a ^= *b; // xor
+            check(*a);
             break;
         }
 
@@ -41,6 +56,26 @@ void ALU::BitwiseUnit(u8 op) {
             break;
         }
     }
+}
+
+static inline u8 BCD(u8 val) {
+    u8 out = 0;
+    u8 count = 0;
+    while (val > 0) {
+        u8 n = val % 16;
+        if (n >= 0xA)
+            n += 6;
+
+        if (count > 0)
+            out += (n * (16 << (count-1)));
+        else 
+            out += n;
+
+        val /= 16;
+        count++;
+    }
+
+    return out;
 }
 
 
@@ -55,10 +90,20 @@ void ALU::AddSubUnit(u8 op) {
         expanded = (u16)*a + (u16)*b;
         c = expanded & ~0xFF;
         *a = (u8)(expanded & 0xFF) + (u8)c;
+        if (pflags & PF_D) 
+            *a = BCD(*a);
+        check(*a);
+        if (c) 
+            pflags |= PF_V;
    } else if (op == 1) {
         expanded = (u16)*a - (u16)*b;
         c = expanded & ~0xFF;
         *a = (u8)(expanded & 0xFF) - (u8)(1-(u8)c);
+        if (pflags & PF_D) 
+            *a = BCD(*a);
+        check(*a);
+        if (c)
+            pflags |= PF_V;
    }
 }
 
@@ -105,6 +150,7 @@ void ALU::ShiftingUnit(u8 op) {
 #define BITWISE 0x2
 #define SHIFTING 0x3
 #define CMP 0x4
+#define BIT 0x5
 
 
 void ALU::ALU_op(u8 op) {
@@ -143,6 +189,36 @@ void ALU::ALU_op(u8 op) {
                 pflags |= 0x01;
             }
 
+            break;
+        }
+
+
+        case BIT: {
+            u8 res = *a & *b;
+            u8 v_f = res & 0x40;
+            u8 n_f = res & 0x80;
+            u8 z_f = 0;
+            if (res == 0)
+                z_f = 1;
+
+            if (z_f) 
+                pflags |= z_f;
+            else 
+                pflags &= ~PF_Z;
+
+            if (v_f) 
+                pflags |= v_f;
+            else
+                pflags &= ~PF_V;
+
+
+            if (n_f)
+                pflags |= n_f
+            else
+                pflags &= ~PF_N;
+        }
+
+        default: {
             break;
         }
     } 

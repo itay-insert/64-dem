@@ -6,7 +6,7 @@
 #include "stdio.h"
 #include "hlp.hpp"
 
-extern u8 memory[0xFFFF];
+extern u8 memory[0x10000];
 extern u8 accumulator;
 
 extern u8 sp;

@@ -5,5 +5,9 @@
 #include "sys.h"
 #include "stdio.h"
 
-
+#include "alu.hpp"
+#include "regs.hpp"
+#include "flags.hpp"
+#include "branch.hpp"
+#include "stack.hpp"
 

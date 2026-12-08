@@ -16,7 +16,7 @@ class ALU {
     void incdec_unit(u8 op);
     void ALU_op(u8 op);
     ALU();
-}
+};
 
 #define INC 0
 #define DEC 1
