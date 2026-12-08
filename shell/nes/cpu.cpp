@@ -167,14 +167,18 @@ const u8 Pattern5_time[] = {
 u8 dispatch_pattern(u8 *ptr) {
     u8 base = *ptr;
     for (u8 i = 0; i < PATTERN0_BASE_LEN; i++) {
-        if (base >= Pattern0_bases[i] && base <= (Pattern0_bases[i] + END_PATTERN0))
-            return PATTERN0;
+        for (u8 j = 0; j < PATTERN0_LEN; j++) {
+            if (base == (Pattern0_bases[i] + Pattern0_indexes[j]))
+                return PATTERN0;
+        }
     } // ADC, SBC, LDA, XOR, ORA, CMP, AND
 
 
     for (u8 i = 0; i < PATTERN1_BASE_LEN; i++) {
-        if (base >= Pattern1_bases[i] && base <= (Pattern1_bases[i] + END_PATTERN1))
-            return PATTERN1;
+        for (u8 j = 0; j < PATTERN1_LEN; j++) {
+            if (base == (Pattern1_bases[i] + Pattern1_indexes[j]))
+                return PATTERN1;
+        }
     } // ASL, LSR, ROL, ROR
 
 
