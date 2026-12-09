@@ -1,0 +1,119 @@
+#include "cpu.hpp"
+
+
+ALU *alu = nullptr;
+RegisterUnit *regs = nullptr;
+
+
+u16 pc = 0;
+extern u8 pflags;
+extern u8 sp;
+
+
+
+void Reset(void) {
+    if (!alu) 
+        alu = new ALU[1];
+
+    if (!regs)
+        regs = new RegisterUnit[1];
+
+    alu->a = 0;
+    alu->b = 0;
+
+    pflags = ~(1 << 2);
+    sp = 0xFF;
+
+    regs->x = 0;
+    regs->y = 0;
+
+    pc = load_16(&memory[0xFFFC]); // go to the address at the reset vector
+}
+
+
+
+pattern_descriptor_t dispatch_pattern(u8 *ptr) {
+    pattern_descriptor_t pattern = {0};
+
+    u8 base = *ptr;
+    for (u8 i = 0; i < PATTERN0_BASE_LEN; i++) {
+        for (u8 j = 0; j < PATTERN0_LEN; j++) {
+            if (base == (Pattern0_bases[i] + Pattern0_indexes[j])) {
+                pattern.pattern_index = Pattern0;
+                pattern.base_index = j;
+                pattern.base = base;
+                return pattern;
+            }
+        }
+    } // ADC, SBC, LDA, XOR, ORA, CMP, AND
+
+
+    for (u8 i = 0; i < PATTERN1_BASE_LEN; i++) {
+        for (u8 j = 0; j < PATTERN1_LEN; j++) {
+            if (base == (Pattern1_bases[i] + Pattern1_indexes[j])) {
+                pattern.pattern_index = PATTERN1;
+                pattern.base_index = j;
+                pattern.base = base;
+                return pattern;
+            }
+        }
+    } // ASL, LSR, ROL, ROR
+
+
+    for (u8 i = 0; i < PATTERN2_LEN; i++) {
+        if (base == Pattern2_bases[i]) {
+            pattern.pattern_index = PATTERN2;
+            pattern.base_index = i;
+            pattern.base = base;
+            return pattern;
+        } else if (base == (Pattern2_bases[i] + PATTERN2_ADD)) {
+            pattern.pattern_index = PATTERN2;
+            pattern.base_index = i;
+            pattern.base = base;
+            return pattern;
+        }
+    } // LDX, LDY
+
+
+    for (u8 i = 0; i < PATTERN3_LEN; i++) {
+        if (base == Pattern3_bases[i] || base == (Pattern3_bases[i] + PATTERN3_ADD)) {
+            pattern.pattern_index = PATTERN3;
+            pattern.base_index = i;
+            pattern.base = base;
+            return pattern;
+        } else if (base == Pattern4_bases[i] || base == (Pattern4_bases[i] + PATTERN4_ADD)) {
+            pattern.pattern_index = PATTERN4;
+            pattern.base_index = i;
+            pattern.base = base;
+            return pattern;
+        }
+
+    } // CPY, CPX, STX, STY
+
+
+    for (u8 i = 0; i < PATTERN5_LEN; i++) {
+        if (base == Pattern5_bases[i] || base == (Pattern5_bases[i] + PATTERN5_ADD)) {
+            pattern.pattern_index = PATTERN5;
+            pattern.base_index = i;
+            pattern.base = base;
+            return pattern;
+        }
+            
+    } // INC, DEC
+
+    pattern.pattern_index = PATTERN_INVALID;
+    pattern.base_index = 0xff;
+    pattern.base = base;
+    return pattern;
+}
+
+
+
+
+
+void execute_instruction(pattern_descriptor_t desc) {
+    u8 bytes[6];
+
+}
+
+
