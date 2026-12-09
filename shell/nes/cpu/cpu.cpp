@@ -9,7 +9,11 @@ u16 pc = 0;
 extern u8 pflags;
 extern u8 sp;
 
-
+typedef struct {
+    u8 bytes[6];
+    u8 time;
+    u8 size;
+} instruction_descriptor_t;
 
 void Reset(void) {
     if (!alu) 
@@ -111,9 +115,15 @@ pattern_descriptor_t dispatch_pattern(u8 *ptr) {
 
 
 
-void execute_instruction(pattern_descriptor_t desc) {
-    u8 bytes[6];
-
+static inline instruction_descriptor_t take_instruction(pattern_descriptor_t desc) {
+    instruction_descriptor_t ins = {0};
+    fetcher fetch;
+    u8 len;
+    u8 cycles;
+    u8 base;
+    u8 addressing_mode;
+    fetch.fetch_pattern(desc, &cycles, &addressing_mode, &base, &len);
+    
 }
 
 

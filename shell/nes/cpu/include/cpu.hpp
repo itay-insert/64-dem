@@ -11,4 +11,4 @@
 #include "branch.hpp"
 #include "stack.hpp"
 
-#include "cpudef.hpp"
+#include "fetcher.hpp"
