@@ -9,10 +9,18 @@ u16 pc = 0;
 extern u8 pflags;
 extern u8 sp;
 
+extern u64 timer_freq;
+extern u64 cycle_duration;
+
+u64 current_duration = 0;
+u64 timer_start = 0;
+
+
 typedef struct {
     u8 bytes[6];
     u8 time;
     u8 size;
+    u8 addressing_mode;
 } instruction_descriptor_t;
 
 void Reset(void) {
@@ -36,10 +44,9 @@ void Reset(void) {
 
 
 
-pattern_descriptor_t dispatch_pattern(u8 *ptr) {
+pattern_descriptor_t dispatch_pattern(u8 base) {
     pattern_descriptor_t pattern = {0};
 
-    u8 base = *ptr;
     for (u8 i = 0; i < PATTERN0_BASE_LEN; i++) {
         for (u8 j = 0; j < PATTERN0_LEN; j++) {
             if (base == (Pattern0_bases[i] + Pattern0_indexes[j])) {
@@ -112,6 +119,12 @@ pattern_descriptor_t dispatch_pattern(u8 *ptr) {
 }
 
 
+static inline void fill_ins(u8 *ptr, u8 len) {
+    for (u8 i = 0; i < len; i++) {
+        ptr[i] = memory[pc];
+        pc++;
+    }
+}
 
 
 
@@ -123,7 +136,42 @@ static inline instruction_descriptor_t take_instruction(pattern_descriptor_t des
     u8 base;
     u8 addressing_mode;
     fetch.fetch_pattern(desc, &cycles, &addressing_mode, &base, &len);
-    
+    fill_ins(ins.bytes, len);
+    ins.size = len;
+    ins.time = cycles;
+    ins.addressing_mode = addressing_mode;
+    return ins;
 }
 
 
+static inline void set_timeout(u8 cycles) {
+    timer_start = timer_read();
+    current_duration = cycle_duration * cycles;
+}
+
+
+
+static inline 
+
+
+
+static inline void execute_instruction(instruction_descriptor_t ins) {
+    set_timeout(ins.time);
+
+    // execution
+
+    
+
+
+
+    while (timer_read() - timer_start < current_duration)
+        __asm__ volatile("pause");
+}
+
+
+void next_instruction(void) {
+    u8 base = memory[pc];
+    pattern_descriptor_t pattern = dispatch_pattern(base);
+    instruction_descriptor_t ins = take_instruction(pattern);
+
+}

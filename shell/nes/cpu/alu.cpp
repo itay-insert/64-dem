@@ -108,17 +108,29 @@ void ALU::AddSubUnit(u8 op) {
 }
 
 
+static inline void push_bit(u8 *byte, u8 bit) {
+    if (bit) 
+        *byte |= bit;
+    else if (!bit)
+        *byte &= ~bit; 
+}
+
+
 void ALU::ShiftingUnit(u8 op) {
     if (!a || !b)
         return;
 
     switch (op) {
         case 0: { // shift left
+            bool bit7 = *a & 0x80;
+            push_bit(&pflags, (u8)bit7);
             *a = *a << *b;
             break;
         }
 
         case 1: {
+            u8 bit0 = *a & 1;
+            push_bit(&pflags, bit0);
             *a = *a >> *b; // shift right
             break;
         }
@@ -128,7 +140,7 @@ void ALU::ShiftingUnit(u8 op) {
             bool set = *a & 0x80; // and with 0x80 will give you the most signficant bit
             *a = *a << 1;
             *a |= old_c;
-            pflags |= (u8)set; // rol
+            push_bit(&pflags, (u8)set); // rol
             break;
         }
 
@@ -138,7 +150,7 @@ void ALU::ShiftingUnit(u8 op) {
             u8 set = *a & 1;
             *a = *a >> 1;
             *a |= (old_c << 7); // ror
-            pflags |= set;
+            push_bit(&pflags, set);
             break;
         }
     }
