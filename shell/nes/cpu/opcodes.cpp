@@ -303,9 +303,51 @@ void and_indirect_y(void) {
 
 void asl_a(void) {
     alu->a = accumulator;
-    alu->
+    alu->b = accumulator;
+    alu->ShiftingUnit(1);
+    accumulator = alu->a;
+}
+
+
+
+void asl_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->ShiftingUnit(1);
+    accumulator = alu->a
+}
+
+
+
+void asl_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ShiftingUnit(1);
+    accumulator = alu->a;
+}
+
+
+
+void asl_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ShiftingUnit(1);
+    accumulator = alu->a;
+}
+
+
+
+void asl_absolute_x(void) {
+     addr += (u16)regs->x;
+     alu->a = accumulator;
+     alu->b = memory[addr];
+     accumulator = alu->a;
+}
+
+
 
 
 const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
-adc_absolute_y, adc_indirect_x, adc_indirect_y, and_imm, and_pg_z, and_pg_z_x, and_absolute, and_absolute_x, and_absolute_y, and_indirect_x, and_indirect_y};
+adc_absolute_y, adc_indirect_x, adc_indirect_y, and_imm, and_pg_z, and_pg_z_x, and_absolute, and_absolute_x, and_absolute_y, and_indirect_x, and_indirect_y, asl_a, asl_pg_z, asl_pg_z_x, asl_absolute, asl_absolute_x};
 
