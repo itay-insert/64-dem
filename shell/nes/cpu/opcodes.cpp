@@ -226,7 +226,9 @@ void adc_indirect_y(void) {
 
 
 void and_imm(void) {
-
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->bitwise
 }
 
 const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
