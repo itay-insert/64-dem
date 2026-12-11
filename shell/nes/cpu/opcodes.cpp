@@ -169,9 +169,9 @@ void adc_pgz(void) {
 
 
 void adc_pg_z_x(void) {
-    pg_z += regs->x;
+    addr = (u16)pg_z + (u16)regs->x;
     alu->a = accumulator;
-    alu->b = memory[pg_z];
+    alu->b = memory[addr];
     alu->AddSubUnit(0);
     accumulator = alu->a;
 }
@@ -205,7 +205,7 @@ void adc_absolute_y(void) {
 
 
 void adc_indirect_x(void) {
-    u16 addr = (u16)pg_z + (u16)regs->x;
+    addr = (u16)pg_z + (u16)regs->x;
     addr = load_16(&memory[addr]);
     alu->a = accumulator;
     alu->b = memory[addr];
@@ -216,7 +216,7 @@ void adc_indirect_x(void) {
 
 
 void adc_indirect_y(void) {
-    u16 addr = load_16(&memory[pg_z]);
+    addr = load_16(&memory[pg_z]);
     addr += regs->y;
     alu->a = accumulator;
     alu->b = memory[addr];
@@ -228,9 +228,84 @@ void adc_indirect_y(void) {
 void and_imm(void) {
     alu->a = accumulator;
     alu->b = imm;
-    alu->bitwise
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
 }
 
+
+
+void and_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void and_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void and_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+void and_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void and_absolute_y(void) {
+    addr += (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void and_indirect_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    addr = load_16(&memory[addr]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+void and_indirect_y(void) {
+    addr = load_16(&memory[pg_z]);
+    addr += (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void asl_a(void) {
+    alu->a = accumulator;
+    alu->
+
+
 const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
-adc_absolute_y, adc_indirect_x, adc_indirect_y};
+adc_absolute_y, adc_indirect_x, adc_indirect_y, and_imm, and_pg_z, and_pg_z_x, and_absolute, and_absolute_x, and_absolute_y, and_indirect_x, and_indirect_y};
 
