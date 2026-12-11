@@ -1,4 +1,9 @@
-#include "categories.hpp"
+#include "opcodes.hpp"
+#include "regs.hpp"
+#include "alu.hpp"
+
+extern ALU *alu;
+extern RegisterUnit *regs;
 
 
 const u8 valid_opcodes[] = {
@@ -141,4 +146,80 @@ const u8 valid_opcodes[] = {
     0x84, 0x94, 0x8C, // STY (store Y register) opcodes
 }
 
+
+void adc_imm(u8 imm) {
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+void adc_pgz(u8 pg_z) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+void adc_pg_z_x(u8 pg_z) {
+    pg_z += regs->x;
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+void adc_absolute(u16 addr) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+void adc_absolute_x(u16 addr) {
+    addr += regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+void adc_absolute_y(u16 addr) {
+    addr += regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void adc_indirect_x(u8 pg_z) {
+    u16 addr = (u16)pg_z + (u16)regs->x;
+    addr = load_16(&memory[addr]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+
+void adc_indirect_y(u8 pg_z) {
+    u16 addr = load_16(&memory[pg_z]);
+    addr += regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(0);
+    accumulator = alu->a;
+}
+
+
+const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
+adc_absolute_y, adc_indirect_x, adc_indirect_y};
 
