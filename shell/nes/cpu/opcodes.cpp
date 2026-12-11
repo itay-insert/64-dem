@@ -225,6 +225,10 @@ void adc_indirect_y(void) {
 }
 
 
+void and_imm(void) {
+
+}
+
 const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
 adc_absolute_y, adc_indirect_x, adc_indirect_y};
 
