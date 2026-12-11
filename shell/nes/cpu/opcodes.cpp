@@ -147,7 +147,12 @@ const u8 valid_opcodes[] = {
 }
 
 
-void adc_imm(u8 imm) {
+u8 imm = 0;
+u8 pg_z = 0;
+u16 addr = 0;
+
+
+void adc_imm(void) {
     alu->a = accumulator;
     alu->b = imm;
     alu->AddSubUnit(0);
@@ -155,7 +160,7 @@ void adc_imm(u8 imm) {
 }
 
 
-void adc_pgz(u8 pg_z) {
+void adc_pgz(void) {
     alu->a = accumulator;
     alu->b = memory[pg_z];
     alu->AddSubUnit(0);
@@ -163,7 +168,7 @@ void adc_pgz(u8 pg_z) {
 }
 
 
-void adc_pg_z_x(u8 pg_z) {
+void adc_pg_z_x(void) {
     pg_z += regs->x;
     alu->a = accumulator;
     alu->b = memory[pg_z];
@@ -172,7 +177,7 @@ void adc_pg_z_x(u8 pg_z) {
 }
 
 
-void adc_absolute(u16 addr) {
+void adc_absolute(void) {
     alu->a = accumulator;
     alu->b = memory[addr];
     alu->AddSubUnit(0);
@@ -180,7 +185,7 @@ void adc_absolute(u16 addr) {
 }
 
 
-void adc_absolute_x(u16 addr) {
+void adc_absolute_x(void) {
     addr += regs->x;
     alu->a = accumulator;
     alu->b = memory[addr];
@@ -189,7 +194,7 @@ void adc_absolute_x(u16 addr) {
 }
 
 
-void adc_absolute_y(u16 addr) {
+void adc_absolute_y(void) {
     addr += regs->y;
     alu->a = accumulator;
     alu->b = memory[addr];
@@ -199,7 +204,7 @@ void adc_absolute_y(u16 addr) {
 
 
 
-void adc_indirect_x(u8 pg_z) {
+void adc_indirect_x(void) {
     u16 addr = (u16)pg_z + (u16)regs->x;
     addr = load_16(&memory[addr]);
     alu->a = accumulator;
@@ -210,7 +215,7 @@ void adc_indirect_x(u8 pg_z) {
 
 
 
-void adc_indirect_y(u8 pg_z) {
+void adc_indirect_y(void) {
     u16 addr = load_16(&memory[pg_z]);
     addr += regs->y;
     alu->a = accumulator;
