@@ -1,6 +1,23 @@
 #include "opcodes.hpp"
 #include "regs.hpp"
 #include "alu.hpp"
+#include "branch.hpp"
+#include "stack.hpp"
+#include "flags.hpp"
+#include <vector>
+
+#define CMP 0x04
+#define DEC 1
+
+#define AND 0
+#define OR 1
+#define XOR 2
+
+
+#define ASL 0
+#define LSR 1
+#define ROL 2
+#define ROR 3
 
 extern ALU *alu;
 extern RegisterUnit *regs;
@@ -144,7 +161,7 @@ const u8 valid_opcodes[] = {
 
 
     0x84, 0x94, 0x8C, // STY (store Y register) opcodes
-}
+};
 
 
 u8 imm = 0;
@@ -303,51 +320,951 @@ void and_indirect_y(void) {
 
 void asl_a(void) {
     alu->a = accumulator;
-    alu->b = accumulator;
-    alu->ShiftingUnit(1);
+    alu->b = 1;
+    alu->ShiftingUnit(0);
     accumulator = alu->a;
 }
 
 
 
 void asl_pg_z(void) {
-    alu->a = accumulator;
-    alu->b = memory[pg_z];
-    alu->ShiftingUnit(1);
-    accumulator = alu->a
+    alu->b = 1;
+    alu->a = memory[pg_z];
+    alu->ShiftingUnit(0);
+    memory[pg_z]= alu->a
 }
 
 
 
 void asl_pg_z_x(void) {
     addr = (u16)pg_z + (u16)regs->x;
-    alu->a = accumulator;
-    alu->b = memory[addr];
-    alu->ShiftingUnit(1);
-    accumulator = alu->a;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(0);
+    memory[addr] = alu->a;
 }
 
 
 
 void asl_absolute(void) {
-    alu->a = accumulator;
-    alu->b = memory[addr];
-    alu->ShiftingUnit(1);
-    accumulator = alu->a;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(0);
+    memory[addr] = alu->a;
 }
 
 
 
 void asl_absolute_x(void) {
-     addr += (u16)regs->x;
-     alu->a = accumulator;
-     alu->b = memory[addr];
-     accumulator = alu->a;
+    addr += (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(0); 
+    memory[addr] = alu->a;
+}
+
+
+void bit_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->ALU_op(0x05); // BIT
+}
+
+
+void bit_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(0x05); // BIT
+}
+
+
+void bpl(void) {
+    branch(BPL, true, (u16)pg_z);
+}
+
+
+void bmi(void) {
+    branch(BMI, true, (u16)pg_z);
+}
+
+void bvc(void) {
+    branch(BVC, true, (u16)pg_z);
+}
+
+
+void bvs(void) {
+    branch(BVS, true, (u16)pg_z);
+}
+
+
+void bcc(void) {
+    branch(BCC, true, (u16)pg_z);
+}
+
+
+void bcs(void) {
+    branch(BCS, true, (u16)pg_z);
+}
+
+
+void bne(void) {
+    branch(BNE, true, (u16)pg_z);
+}
+
+
+void beq(void) {
+    branch(BEQ, true, (u16)pg_z);
+}
+
+
+void cmp_imm(void) {
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_absolute_x(void) {
+    addr = addr + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_absolute_y(void) {
+    addr = addr + (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_indirect_x(void) {
+    addr = load_16(&memory[(u16)((u16)pg_z + (u16)regs->x)]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cmp_indirect_y(void) {
+    addr = load_16(&memory[pg_z]) + (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
 }
 
 
 
+void cpx_imm(void) {
+    alu->a = regs->x;
+    alu->b = imm;
+    alu->ALU_op(CMP);
+}
 
-const void *OpcodeTable[] = {adc_imm, adc_pgz, adc_pg_z_x, adc_absolute, adc_absolute_x, 
-adc_absolute_y, adc_indirect_x, adc_indirect_y, and_imm, and_pg_z, and_pg_z_x, and_absolute, and_absolute_x, and_absolute_y, and_indirect_x, and_indirect_y, asl_a, asl_pg_z, asl_pg_z_x, asl_absolute, asl_absolute_x};
 
+void cpx_pg_z(void) {
+    alu->a = regs->x;
+    alu->b = memory[pg_z];
+    alu->ALU_op(CMP);
+}
+
+
+void cpx_absolute(void) {
+    alu->a = regs->x;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+
+void cpy_imm(void) {
+    alu->a = regs->y;
+    alu->b = imm;
+    alu->ALU_op(CMP);
+}
+
+
+void cpy_pg_z(void) {
+    alu->a = regs->y;
+    alu->b = memory[pg_z];
+    alu->ALU_op(CMP);
+}
+
+
+void cpy_absolute(void) {
+    alu->a = regs->y;
+    alu->b = memory[addr];
+    alu->ALU_op(CMP);
+}
+
+void dec_pg_z(void) {
+    alu->a = memory[pg_z];
+    alu->incdec_unit(DEC);
+    memory[pg_z] = alu->a;
+}
+
+
+void dec_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = memory[addr];
+    alu->incdec_unit(DEC);
+    memory[addr] = alu->a;
+}
+
+
+void dec_absolute(void) {
+    alu->a = memory[addr];
+    alu->incdec_unit(DEC);
+    memory[addr] = alu->a;
+}
+
+
+void dec_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->a = memory[addr];
+    alu->incdec_unit(DEC);
+    memory[addr] = alu->a;
+}
+
+
+void eor_imm(void) {
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+};
+
+
+void eor_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void eor_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void eor_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void eor_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+
+void eor_absolute_y(void) {
+    addr += (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void eor_indirect_x(void) {
+    addr = load_16(&memory[(u16)((u16)pg_z + (u16)regs->x)]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void eor_indirect_y(void) {
+    addr = load_16(&memory[pg_z]) + (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(2);
+    accumulator = alu->a;
+}
+
+
+void clc(void) {
+    set_Flags(CLC); // clear carry
+}
+
+void sec(void) {
+    set_Flags(SEC); // set carry
+}
+
+void cli(void) {
+    set_Flags(CLI); // clear interrupt
+}
+
+
+void sei(void) {
+    set_Flags(SEI); // set interrupt
+}
+
+
+void clv(void) {
+    set_Flags(CLV); // clear overflow
+}
+
+
+void cld(void) {
+    set_Flags(CLD); // clear decimal
+}
+
+
+void sed(void) {
+    set_Flags(SED); // set decimal
+}
+
+
+void inc_pg_z(void) {
+    alu->a = memory[pg_z];
+    alu->incdec_unit(INC);
+    memory[pg_z] = alu->a;
+}
+
+
+void inc_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = memory[addr];
+    alu->incdec_unit(INC);
+    memory[addr] = alu->a;
+}
+
+
+void inc_absolute(void) {
+    alu->a = memory[addr];
+    alu->incdec_unit(INC);
+    memory[addr] = alu->a;
+}
+
+
+void inc_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->a = memory[addr];
+    alu->incdec_unit(INC);
+    memory[addr] = alu->a;
+}
+
+
+void jmp_absolute(void) {
+    branch(JMP, false, addr);
+}
+
+void jmp_indirect(void) {
+    addr = load_16(&memory[addr]);
+    branch(JMP, false, addr);
+}
+
+void jsr(void) {
+    jump_to_subroutine(addr);
+}
+
+
+void lda_imm(void) {
+    accumulator = imm;
+}
+
+void lda_pg_z(void) {
+    accumulator = memory[pg_z];
+}
+
+
+void lda_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    accumulator = memory[addr];
+}
+
+void lda_absolute(void) {
+    accumulator = memory[addr];
+}
+
+
+void lda_absolute_x(void) {
+    addr += (u16)regs->x;
+    accumulator = memory[addr];
+}
+
+
+void lda_absolute_y(void) {
+    addr += (u16)regs->y;
+    accumulator = memory[addr];
+}
+
+
+void lda_indirect_x(void) {
+    addr = load_16(&memory[(u16)((u16)pg_z + (u16)regs->x)]);
+    accumulator = memory[addr];
+}
+
+
+void lda_indirect_y(void) {
+    addr = load_16(&memory[pg_z]) + (u16)regs->y;
+    accumulator = memory[addr];
+}
+
+
+void ldx_imm(void) {
+    regs->x = imm;
+}
+
+
+void ldx_pg_z(void) {
+    regs->x = memory[pg_z];
+}
+
+
+void ldx_pg_z_y(void) {
+    addr = (u16)pg_z + (u16)regs->y;
+    regs->x = memory[addr];
+}
+
+
+void ldx_absolute(void) {
+    regs->x = memory[addr];
+}
+
+
+void ldx_absolute_y(void) {
+    addr += (u16)regs->y;
+    regs->x = memory[addr];
+}
+
+
+void ldy_imm(void) {
+    regs->y = imm;
+}
+
+
+void ldy_pg_z(void) {
+    regs->y = memory[pg_z];
+}
+
+
+void ldy_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    regs->y = memory[addr];
+}
+
+
+void ldy_absolute(void) {
+    regs->y = memory[addr];
+}
+
+
+void ldy_absolute_x(void) {
+    addr += (u16)regs->x;
+    regs->y = memory[addr];
+}
+
+
+void lsr_a(void) {
+    alu->a = accumulator;
+    alu->b = 1;
+    alu->ShiftingUnit(LSR);
+    accumulator = alu->a;
+}
+
+
+void lsr_pg_z(void) {
+    alu->b = 1;
+    alu->a = memory[pg_z];
+    alu->ShiftingUnit(LSR);
+    memory[pg_z] = alu->a;
+}
+
+
+void lsr_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(LSR);
+    memory[addr] = alu->a; 
+}
+
+
+void lsr_absolute(void) {
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(LSR);
+    memory[addr] = alu->a;
+}
+
+
+void lsr_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(LSR);
+    memory[addr] = alu->a;
+}
+
+
+void nop(void) {
+    __asm__ volatile("NOP");
+}
+
+
+void ora_imm(void) {
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+};
+
+
+void ora_pg_z(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void ora_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void ora_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void ora_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+
+void ora_absolute_y(void) {
+    addr += (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void ora_indirect_x(void) {
+    addr = load_16(&memory[(u16)((u16)pg_z + (u16)regs->x)]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void ora_indirect_y(void) {
+    addr = load_16(&memory[pg_z]) + (u16)regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->BitwiseUnit(OR);
+    accumulator = alu->a;
+}
+
+
+void tax(void) {
+    regs->x = accumulator;
+}
+
+
+void txa(void) {
+    accumulator = regs->x;
+}
+
+
+void dex(void) {
+    alu->a = regs->x;
+    alu->incdec_unit(DEC);
+    regs->x = alu->a;
+}
+
+
+void inx(void) {
+    alu->a = regs->x;
+    alu->incdec_unit(INC);
+    regs->x = alu->a;
+}
+
+
+void tay(void) {
+    regs->y = accumulator;
+}
+
+
+void tya(void) {
+    accumulator = regs->y;
+}
+
+void dey(void) {
+    alu->a = regs->y;
+    alu->incdec_unit(DEC);
+    regs->y = alu->a;
+}
+
+
+void iny(void) {
+    alu->a = regs->y;
+    alu->incdec_unit(INC);
+    regs->y = alu->a;
+}
+
+
+void rol_a(void) {
+    alu->a = accumulator;
+    alu->b = 1;
+    alu->ShiftingUnit(ROL);
+    accumulator = alu->a;
+}
+
+
+void rol_pg_z(void) {
+    alu->b = 1;
+    alu->a = memory[pg_z];
+    alu->ShiftingUnit(ROL);
+    memory[pg_z] = alu->a;
+}
+
+
+void rol_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROL);
+    memory[addr] = alu->a;
+}
+
+
+void rol_absolute(void) {
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROL);
+    memory[addr] = alu->a;
+}
+
+
+void rol_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROL);
+    memory[addr] = alu->a;
+}
+
+
+
+void ror_a(void) {
+    alu->a = accumulator;
+    alu->b = 1;
+    alu->ShiftingUnit(ROR);
+    accumulator = alu->a;
+}
+
+
+void ror_pg_z(void) {
+    alu->b = 1;
+    alu->a = memory[pg_z];
+    alu->ShiftingUnit(ROR);
+    memory[pg_z] = alu->a;
+}
+
+
+void ror_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROR);
+    memory[addr] = alu->a;
+}
+
+
+void ror_absolute(void) {
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROR);
+    memory[addr] = alu->a;
+}
+
+
+void ror_absolute_x(void) {
+    addr += (u16)regs->x;
+    alu->b = 1;
+    alu->a = memory[addr];
+    alu->ShiftingUnit(ROR);
+    memory[addr] = alu->a;
+}
+
+
+void sbc_imm(void) {
+    alu->a = accumulator;
+    alu->b = imm;
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sbc_pgz(void) {
+    alu->a = accumulator;
+    alu->b = memory[pg_z];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sbc_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sbc_absolute(void) {
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sbc_absolute_x(void) {
+    addr += regs->x;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sbc_absolute_y(void) {
+    addr += regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+
+void sbc_indirect_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    addr = load_16(&memory[addr]);
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+
+void sbc_indirect_y(void) {
+    addr = load_16(&memory[pg_z]);
+    addr += regs->y;
+    alu->a = accumulator;
+    alu->b = memory[addr];
+    alu->AddSubUnit(1);
+    accumulator = alu->a;
+}
+
+
+void sta_pg_z(void) {
+    memory[pg_z] = accumulator;
+}
+
+void sta_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    memory[addr] = accumulator;
+}
+
+
+void sta_absolute(void) {
+    memory[addr] = accumulator;
+}
+
+void sta_absolute_x(void) {
+    addr += (u16)regs->x;
+    memory[addr] = accumulator;
+}
+
+void sta_absolute_y(void) {
+    addr += (u16)regs->y;
+    memory[addr] = accumulator;
+}
+
+void sta_indirect_x(void) {
+    addr = load_16(&memory[(u16)((u16)pg_z + (u16)regs->x)]);
+    memory[addr] = accumulator;
+}
+
+
+void sta_indirect_y(void) {
+    addr = load_16(&memory[pg_z]) + (u16)regs->y;
+    memory[addr] = accumulator;
+}
+
+
+
+void txs(void) {
+    sp = regs->x;
+}
+
+void tsx(void) {
+    regs->x = sp;
+}
+
+void pha(void) {
+    stack_transfers(PHA);
+}
+
+
+void pla(void) {
+    stack_transfers(PLA);
+}
+
+void php(void) {
+    stack_transfers(PHP);
+}
+
+
+void plp(void) {
+    stack_transfers(PLP);
+}
+
+
+void stx_pg_z(void) {
+    memory[pg_z] = regs->x;
+}
+
+void stx_pg_z_y(void) {
+    addr = (u16)pg_z + (u16)regs->y;
+    memory[addr] = regs->x;
+}
+
+
+void stx_absolute(void) {
+    memory[addr] = regs->x;
+}
+
+void sty_pg_z(void) {
+    memory[pg_z] = regs->y;
+}
+
+void sty_pg_z_x(void) {
+    addr = (u16)pg_z + (u16)regs->x;
+    memory[addr] = regs->y;
+}
+
+
+void sty_absolute(void) {
+    memory[addr] = regs->y;
+}
+
+using OpcodeHandler = void(*)();
+
+std::vector<OpcodeHandler> OpcodeTable = {
+    adc_imm,
+    adc_pgz,
+    adc_pg_z_x,
+    adc_absolute,
+    adc_absolute_x,
+    adc_absolute_y,
+    adc_indirect_x,
+    adc_indirect_y,
+    and_imm,
+    and_pg_z,
+    and_pg_z_x,
+    and_absolute,
+    and_absolute_x,
+    and_absolute_y,
+    and_indirect_x,
+    and_indirect_y,
+    asl_a,
+    asl_pg_z,
+    asl_pg_z_x,
+    asl_absolute,
+    asl_absolute_x,
+    bit_pg_z,
+    bit_absolute,
+    bpl, bmi, bvc, bvs, bcc, bcs, bne, beq,
+    brk, 
+    cmp_imm, cmp_pg_z, cmp_pg_z_x, cmp_absolute, cmp_absolute_x, cmp_absolute_y,
+    cmp_indirect_x, cmp_indirect_y,
+    cpx_imm, cpx_pg_z, cpx_absolute,
+    cpy_imm, cpy_pg_z, cpy_absolute,
+    dec_pg_z, dec_pg_z_x, dec_absolute, dec_absolute_x,
+    eor_imm, eor_pg_z, eor_pg_z_x, eor_absolute, eor_absolute_x, eor_absolute_y, eor_indirect_x,
+    eor_indirect_y,
+    clc, sec, cli, sei, clv, cld, sed,
+    inc_pg_z, inc_pg_z_x, inc_absolute, inc_absolute_x,
+    jmp_absolute, jmp_indirect,
+    jsr,
+    lda_imm, lda_pg_z, lda_pg_z_x, lda_absolute, lda_absolute_x, lda_absolute_y, lda_indirect_x,
+    lda_indirect_y,
+    ldx_imm, ldx_pg_z, ldx_pg_z_y, ldx_absolute, ldx_absolute_y,
+    ldy_imm, ldy_pg_z, ldy_pg_z_x, ldy_absolute, ldy_absolute_x,
+    lsr_a, lsr_pg_z, lsr_pg_z_x, lsr_absolute, lsr_absolute_x,
+    nop,
+    ora_imm, ora_pg_z, ora_pg_z_x, ora_absolute, ora_absolute_x, ora_absolute_y, ora_indirect_x,
+    ora_indirect_y,
+    tax, txa, dex, inx, tay, tya, dey, iny,
+    rol_a, rol_pg_z, rol_pg_z_x, rol_absolute, rol_absolute_x,
+    ror_a, ror_pg_z, ror_pg_z_x, ror_absolute, ror_absolute_x,
+    return_from_interrupt,
+    return_from_subroutine,
+    sbc_imm, sbc_pg_z, sbc_pg_z_x, sbc_absolute, sbc_absolute_x, sbc_absolute_y, 
+    sbc_indirect_x, sbc_indirect_y, 
+    sta_pg_z, sta_pg_z_x, sta_absolute, sta_absolute_x, sta_absolute_y, sta_indirect_x,
+    sta_indirect_y,
+    txs, tsx, pha, pla, php, plp,
+    stx_pg_z, stx_pg_z_y, stx_absolute,
+    sty_pg_z, sty_pg_z_x, sty_absolute
+};

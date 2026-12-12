@@ -32,56 +32,56 @@ void branch(u8 op, bool rel, u16 val) {
 
         case 1: {
             if (carry)
-               set_pc(rel, val);
+               set_pc(rel, val); // jc
             break;
         }
 
 
         case 2: {
             if (!carry)
-               set_pc(rel, val);
+               set_pc(rel, val); // jnc
             break;
         }
 
 
         case 3: {
             if (zero)
-               set_pc(rel, val);
+               set_pc(rel, val); // jz
             break;
         }
   
        
         case 4: {
             if (!zero)
-               set_pc(rel, val);
+               set_pc(rel, val); // jnz
             break;
         }
     
 
         case 5: {
             if (neg)
-                set_pc(rel, val);
+                set_pc(rel, val); // jn
             break;
         }
 
 
         case 6: {
             if (!neg)
-                set_pc(rel, val);
+                set_pc(rel, val); // jnn
             break;
         }
 
 
         case 7: {
             if (v_flag)
-                set_pc(rel, val);
+                set_pc(rel, val); // jo
             break;
         }
 
 
         case 8: {
             if (!v_flag)
-                set_pc(rel, val);
+                set_pc(rel, val); // jno
             break;
         }
 

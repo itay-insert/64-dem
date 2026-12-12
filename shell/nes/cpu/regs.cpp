@@ -23,10 +23,6 @@ RegisterUnit::RegisterUnit() {
 #define TXS 0xB
 
 
-#define PHA 0xC
-#define PLA 0xD
-#define PHP 0xE
-#define PLP 0xF
 
 static inline u8 load(bool imm, u8 val, u16 addr, u8 index, bool rel) {
     addr = rel ? (addr + index) : (addr);
@@ -163,7 +159,7 @@ static inline void transfer_unit(u8 opcode, u8 *x, u8 *y) {
 }
 
 
-static inline void stack_transfers(u8 opcode) {
+void stack_transfers(u8 opcode) {
     switch (opcode) {
         case PHA: {
             memory[0x100+sp] = accumulator;
