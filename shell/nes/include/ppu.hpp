@@ -81,7 +81,12 @@ static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
     bool eight_by_sixteen = ppuctrl & 0x20;
     // extract bool eight_by_sixteen from ppuctrl bit 5 using an AND with 0x20
 
-    
+    bool ext_output = ppuctrl & 0x40;
+    // extract bool ext_output from ppuctrl bit 6 using an AND with 0x40
+
+    bool vblank_enable = ppuctrl & 0x80;
+    // extract bool vblank_enable from ppuctrl bit 7 using an AND with 0x80
+
     switch (nametable_selec) {
         case 0: {
             layout.NametableBase = NAMETABLE0;
@@ -111,6 +116,12 @@ static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
         }
     } // extract the nametable base address from the nametable select bits
 
-    layout.VRAMadd = 
+    layout.VRAMadd = add_32 ? 32 : 1;
+    layout.SpritePattern = (select_upper & !eight_by_sixteen) 0x1000 : 0x0000;
+    layout.BackgroundPattern = BcSelect_upper ? 0x1000 : 0x0000;
 
+    layout.eight_by_sixteen = eight_by_sixteen;
+    layout.output = ext_output;
+    layout.vblank_enable = vblank_enable;
+    return layout;
 }
