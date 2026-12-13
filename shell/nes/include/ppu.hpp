@@ -55,6 +55,16 @@ typedef struct {
 } __attribute__((packed)) ppu_ctrl_layout_t;
 
 
+typedef struct {
+    bool greyscale;
+    bool show_background_leftmost;
+    bool show_sprites_leftmost;
+    bool enable_background_rendering;
+    bool enable_sprite_rendering;
+    bool emphaize_red_nstc_green_pal;
+    bool emphaize_green_nstc_red_pal;
+    bool emphaize_blue;
+} __attribute__((packed)) ppu_mask_layout_t;
 
 
 
