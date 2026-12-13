@@ -1,5 +1,9 @@
 #include "cpu.hpp"
 
+extern u8 imm;
+extern u8 pg_z;
+extern u16 addr;
+extern void match_opcode(u8 Base);
 
 ALU *alu = nullptr;
 RegisterUnit *regs = nullptr;
@@ -159,7 +163,14 @@ static inline void execute_instruction(instruction_descriptor_t ins) {
     set_timeout(ins.time);
 
     // execution
+    
+    pg_z = (ins.addressing_mode == RELATIVE || ins.addressing_mode == PG_Z
+    || ins.addressing_mode == PG_Z_X || ins.addressing_mode == PG_Z_OPPOSITE) ? ins.bytes[1] : 0;
+    imm = (ins.addressing_mode == IMM) ? ins.bytes[1] : 0;
+    addr = (ins.addressing_mode == ABSOLUTE || ins.addressing_mode == ABSOLUTE_X ||
+    ins.addressing_mode == ABSOLUTE_Y || ins.addressing_mode == ABSOLUTE_OPPOSITE) ? load_16(&ins.bytes[1]) : 0;
 
+    match_opcode(ins.bytes[0]); // execute instruction
     
 
 

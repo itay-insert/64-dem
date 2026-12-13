@@ -22,7 +22,7 @@
 extern ALU *alu;
 extern RegisterUnit *regs;
 
-
+// there are at least 151 valid 6502 opcodes
 const u8 valid_opcodes[] = {
     0x69, 0x65, 0x75, 0x6D, 0x7D, 0x79, 0x61, 0x71, // ADC (add with carry) opcodes
 
@@ -1268,3 +1268,16 @@ std::vector<OpcodeHandler> OpcodeTable = {
     stx_pg_z, stx_pg_z_y, stx_absolute,
     sty_pg_z, sty_pg_z_x, sty_absolute
 };
+
+
+
+void match_opcode(u8 Base) {
+    for (u8 i = 0; i < 151; i++) {
+        if (Base == valid_opcodes[i]) { // search for a matching opcode
+            OpcodeTable[i](); // call the corresponding opcode function if matched
+            return;
+        }
+    }
+
+    nop(); // else call nop
+}

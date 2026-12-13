@@ -12,4 +12,5 @@ write.asm
 tetris.asm
 /lindep
 DOOM1.WAD
+DOOM.WAD
 /docs/6502-opcodes.txt
