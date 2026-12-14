@@ -7,6 +7,8 @@
 extern u8 memory[0x10000];
 extern u32 framebuffer[61440]; // a 61kb framebuffer
 
+#define OAM_DMA 0x4014
+
 #define PPU_START 0x2000
 #define PPU_DISPLAY_COLORS 0x3F00
 
@@ -85,6 +87,17 @@ typedef struct {
     u16 x_scroll;
     u16 y_scroll;
 } __attribute__((packed)) ppu_scroll_t;
+
+
+typedef struct {
+    ppu_ctrl_layout_t control;
+    ppu_mask_layout_t mask;
+    ppu_status_layout_t status;
+    u16 OAM_address;
+    u8 OAM_data;
+    ppu_scroll_t scroll;
+    u8 OAM_dma;
+} __attribute__((packed)) ppu_config_t;
 
 
 static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
