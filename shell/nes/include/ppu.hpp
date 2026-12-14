@@ -19,15 +19,16 @@ extern u32 framebuffer[61440]; // a 61kb framebuffer
 
 
 typedef struct {
-    u8 PPUCTRL;
-    u8 PPUMASK;
-    u8 PPUSTATUS;
-    u8 OAMADDR;
-    u8 OAMDATA;
-    u8 PPUSCROLL;
-    u8 PPUADDR;
-    u8 PPUDATA;
+    u8 PPUCTRL; // ppu control register
+    u8 PPUMASK; // ppu mask register
+    u8 PPUSTATUS; // ppu status register
+    u8 OAMADDR; // sprite ram address
+    u8 OAMDATA; // sprite ram data
+    u8 PPUSCROLL; // ppu scroll register
+    u8 PPUADDR; // ppu address register (put in ppu address in which to write ppu data)
+    u8 PPUDATA; // ppu data register (store the data you wanna write)
 } __attribute__((packed)) ppu_registers_t;
+ // ppu registers
 
 
 typedef struct {
@@ -36,12 +37,14 @@ typedef struct {
     u8 pallete2[4];
     u8 pallete3[4];
 } __attribute__((packed)) ppu_palletes_t;
-
+ // ppu palletes
 
 typedef struct {
     ppu_palletes_t background;
     ppu_palletes_t sprites;
 } __attribute__((packed)) display_palletes_t;
+// displat palletes
+
 
 
 typedef struct {
@@ -51,8 +54,10 @@ typedef struct {
     u16 BackgroundPattern;
     bool eight_by_sixteen;
     bool output;
-    bool vblank_enable;
+    bool vblank_nmi_enable;
 } __attribute__((packed)) ppu_ctrl_layout_t;
+// ppu control layout
+
 
 
 typedef struct {
@@ -65,7 +70,21 @@ typedef struct {
     bool emphaize_green_nstc_red_pal;
     bool emphaize_blue;
 } __attribute__((packed)) ppu_mask_layout_t;
+// ppu mask layout
 
+
+typedef struct {
+    u8 ppu_identifier;
+    bool sprite_overflow;
+    bool sprite_hit0;
+    bool vblank_flag;
+} __attribute__((packed)) ppu_status_layout_t;
+
+
+typedef struct {
+    u16 x_scroll;
+    u16 y_scroll;
+} __attribute__((packed)) ppu_scroll_t;
 
 
 static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
@@ -132,6 +151,71 @@ static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
 
     layout.eight_by_sixteen = eight_by_sixteen;
     layout.output = ext_output;
-    layout.vblank_enable = vblank_enable;
+    layout.vblank_nmi_enable = vblank_enable;
     return layout;
 }
+
+
+
+static inline ppu_mask_layout_t fetch_ppumask(ppu_registers_t *regs) {
+    ppu_mask_layout_t layout = {0};
+    u8 ppumask = regs->PPUMASK;
+
+    // extract the relevant ppumask bits
+    layout.greyscale = ppumask & 1;
+    // ppumask bit 0
+
+    layout.show_background_leftmost = ppumask & 2;
+    // ppumask bit 1
+    
+    
+    layout.show_sprites_leftmost = ppumask & 4;
+    // ppumask bit 2
+
+
+    layout.enable_background_rendering = ppumask & 0x8;
+    // ppumask bit 3
+
+    layout.enable_sprite_rendering = ppumask & 0x10;
+    // ppumask bit 4
+
+
+    layout.emphaize_red_nstc_green_pal = ppumask & 0x20;
+    // ppumask bit 5
+
+
+    layout.emphaize_green_nstc_red_pal = ppumask & 0x40;
+    // ppumask bit 6
+
+
+    layout.emphaize_blue = ppumask & 0x80;
+    // ppumask bit 7
+
+    return layout;
+}
+
+
+
+static inline ppu_status_layout_t fetch_ppustatus(ppu_registers_t *regs) {
+    ppu_status_layout_t layout = {0};
+    u8 ppu_status = regs->PPUSTATUS;
+    
+    // extract relevant ppu bits
+    layout.ppu_identifier = ppu_status & 0x1F;
+    // extract ppu identifier from bits 0-4
+
+    layout.sprite_overflow = ppu_status & 0x20;
+    // extract bool sprite_overflow from bit 5
+
+
+    layout.sprite_hit0 = ppu_status & 0x40;
+    // bit 6
+
+
+    layout.vblank_flag = ppu_status & 0x80;
+    // bit 7
+
+    return layout;
+}
+
+
