@@ -4,6 +4,7 @@
 #include "branch.hpp"
 #include "stack.hpp"
 #include "flags.hpp"
+#include "mem.hpp"
 #include <vector>
 
 #define CMP 0x04

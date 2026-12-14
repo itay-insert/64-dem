@@ -1,9 +1,9 @@
 #include "uint_definitions.h"
-#include "hlp.hpp"
+#include "mem.hpp"
+
 
 extern u16 pc;
 extern u8 pflags;
-extern u8 memory[0x10000];
 u8 sp = 0xFF;
 
 

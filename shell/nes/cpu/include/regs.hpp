@@ -4,14 +4,14 @@
 #include "uint_definitions.h"
 #include "sys.h"
 #include "stdio.h"
-#include "hlp.hpp"
+#include "mem.hpp"
 
 #define PHA 0xC
 #define PLA 0xD
 #define PHP 0xE
 #define PLP 0xF
 
-extern u8 memory[0x10000];
+
 extern u8 accumulator;
 
 extern u8 sp;
