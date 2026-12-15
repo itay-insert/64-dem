@@ -209,6 +209,19 @@ void play_song(char *file);
  * all bytes declared by the RIFF header and can be reused after this call. */
 void play_pcm(void *buffer);
 
+
+static inline bool mem_zero_cmp(void *ptr, u64 size) {
+    u8 *data = (u8 *)ptr;
+    u64 zero_count = 0;
+
+    for (u64 i = 0; i < size; i++)
+        if (!data[i])
+            zero_count++;
+
+
+    return (zero_count == size);
+}
+
 KERNEL_EXTERN_C_END
 
 #endif

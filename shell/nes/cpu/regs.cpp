@@ -1,4 +1,5 @@
 #include "regs.hpp"
+#include "mem.hpp"
 
 
 RegisterUnit::RegisterUnit() {
@@ -30,13 +31,13 @@ static inline u8 load(bool imm, u8 val, u16 addr, u8 index, bool rel) {
     if (imm)
         return val;
     else if (!imm)
-        return memory[addr];
+        return read_mem(addr);
 }
 
 
 static inline void store(u8 val, u16 addr, bool rel, u8 index) {
     addr = rel ? (addr + index) : addr;
-    memory[addr] = val;
+    write_mem(addr, val);
 }
 
 
@@ -58,13 +59,11 @@ static inline void dispatch_index(u8 *index, u16 *addr, u8 y, u8 x, bool index_m
         *index = dispatch_xy(x, y, xy);
     } else if (indexed_indirect) {
         *index = dispatch_xy(x, y, xy);
-        u64 address = &memory[*addr + *index];
+        *addr = load_16(*addr + *index);
         *index = 0;
-        *addr = load_16(address);
     } else if (indirect_indexed) {
         *index = dispatch_xy(x, y, xy);
-        u64 address = &memory[*addr];
-        *addr = load_16(address);
+        *addr = load_16(*addr);
     }
 }
 
@@ -162,7 +161,7 @@ static inline void transfer_unit(u8 opcode, u8 *x, u8 *y) {
 void stack_transfers(u8 opcode) {
     switch (opcode) {
         case PHA: {
-            memory[0x100+sp] = accumulator;
+            write_mem(0x100+sp, accumulator);
             sp--;
             break;
         }
@@ -170,19 +169,19 @@ void stack_transfers(u8 opcode) {
 
         case PLA: {
             sp++;
-            accumulator = memory[0x100+sp];
+            accumulator = read_mem(0x100+sp);
             break;
         }
 
         case PHP: {
-            memory[0x100+sp] = pflags;
+            write_mem(0x100+sp, pflags);
             sp--;
             break;
         }
 
         case PLP: {
             sp++;
-            pflags = memory[0x100+sp];
+            pflags = read_mem(0x100+sp);
             break;
         }
 

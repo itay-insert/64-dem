@@ -2,9 +2,15 @@
 
 
 #include "uint_definitions.h"
+#include "stdio.h"
 #include <stdbool.h>
+#include "mem.hpp"
 
-extern u8 memory[0x10000];
+
+#define W_LATCH 0x80
+#define FINISH 0x40
+
+extern u16 ppu_address;
 extern u32 framebuffer[61440]; // a 61kb framebuffer
 
 #define OAM_DMA 0x4014
@@ -18,6 +24,15 @@ extern u32 framebuffer[61440]; // a 61kb framebuffer
 #define NAMETABLE1 0x2400
 #define NAMETABLE2 0x2800
 #define NAMETABLE3 0x2C00
+
+#define CTRL 0
+#define MASK 1
+#define STATUS 2
+#define OAM_ADDR 3
+#define OAM_DATA 4
+#define SCROLL 5
+#define PPU_ADDR 6
+#define PPU_DATA 7
 
 
 typedef struct {
@@ -40,6 +55,7 @@ typedef struct {
     u8 pallete3[4];
 } __attribute__((packed)) ppu_palletes_t;
  // ppu palletes
+
 
 typedef struct {
     ppu_palletes_t background;
@@ -96,13 +112,18 @@ typedef struct {
     u16 OAM_address;
     u8 OAM_data;
     ppu_scroll_t scroll;
-    u8 OAM_dma;
+    u16 ppu_addr;
+    u8 ppu_data;
 } __attribute__((packed)) ppu_config_t;
 
 
-static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
+static inline ppu_ctrl_layout_t fetch_ppuctrl(u8 ppuctrl) {
     ppu_ctrl_layout_t layout = {0};
-    u8 ppuctrl = regs->PPUCTRL;
+
+    if (!watchers_written(PPU_START+CTRL))
+        return layout;
+
+    watchers_set_write_status(PPU_START+CTRL, false);
 
     // extract relevant bits
 
@@ -170,9 +191,13 @@ static inline ppu_ctrl_layout_t fetch_ppuctrl(ppu_registers_t *regs) {
 
 
 
-static inline ppu_mask_layout_t fetch_ppumask(ppu_registers_t *regs) {
+static inline ppu_mask_layout_t fetch_ppumask(u8 ppumask) {
     ppu_mask_layout_t layout = {0};
-    u8 ppumask = regs->PPUMASK;
+
+    if (!watchers_written(PPU_START+MASK))
+        return layout;
+
+    watchers_set_write_status(PPU_START+MASK, false);
 
     // extract the relevant ppumask bits
     layout.greyscale = ppumask & 1;
@@ -209,10 +234,14 @@ static inline ppu_mask_layout_t fetch_ppumask(ppu_registers_t *regs) {
 
 
 
-static inline ppu_status_layout_t fetch_ppustatus(ppu_registers_t *regs) {
+static inline ppu_status_layout_t fetch_ppustatus(u8 ppu_status) {
     ppu_status_layout_t layout = {0};
-    u8 ppu_status = regs->PPUSTATUS;
-    
+
+    if (!watchers_written(PPU_START+STATUS))
+        return layout;
+
+    watchers_set_write_status(PPU_START+STATUS, false);
+
     // extract relevant ppu bits
     layout.ppu_identifier = ppu_status & 0x1F;
     // extract ppu identifier from bits 0-4
@@ -232,3 +261,35 @@ static inline ppu_status_layout_t fetch_ppustatus(ppu_registers_t *regs) {
 }
 
 
+static inline void fetch_ppu_addr(u16 *addr, u8 val) {
+    if (!watchers_written(PPU_START+PPU_ADDR))
+        return;
+
+    watchers_set_write_status(PPU_START+PPU_ADDR, false);
+
+    if (ppu_address & W_LATCH) {
+        *addr = (ppu_address & 0x3F00) | val;
+        ppu_address |= FINISH;
+    } else if (!(ppu_address & W_LATCH)) {
+        *addr = ((u16)val << 8);
+        ppu_address |= W_LATCH;
+    }
+}
+
+
+static inline void fetch_scroll(ppu_scroll_t *scroll) {
+    
+}
+
+
+static inline ppu_config_t fetch_ppuconfig(ppu_registers_t *regs) {
+    ppu_config_t config = {0};
+
+    config.control = fetch_ppuctrl(regs->PPUCTRL);
+    config.mask = fetch_ppumask(regs->PPUMASK);
+    config.status = fetch_ppustatus(regs->PPUSTATUS);
+    config.OAM_address = ((u16)read_mem(OAM_DMA) << 16) | (u16)regs->OAMDATA;
+    config.OAM_data = regs->OAMDATA;
+    fetch_ppu_addr(&config.ppu_addr, regs->PPUADDR);
+
+}

@@ -7,7 +7,7 @@
 #include "memdef.hpp"
 
 extern u8 memory[0x10000];
-extern memory_watch_t wacthers[0x10000];
+extern memory_watch_t watchers[0x10000];
 
 
 static inline u8 read_mem(u16 index) {
@@ -39,7 +39,7 @@ static inline u16 load_u16(u64 address) {
 
 
 static inline bool can_read(u16 index) {
-    return (wacthers[index].premissions & R);
+    return (watchers[index].premissions & R);
 } // No need to cast to bool with (bool *) because this conditional automatically 
 // turns into a bool when compiled because of the static inline bool function 
 // definition
@@ -50,5 +50,21 @@ static inline bool can_read16(u16 index) {
 }
 
 static inline u16 load_16(u16 index) {
-    return can_read16(index) ? load_u16(&memory[index]) : 0;
+    if (!can_read16(index))
+        return 0;
+
+    u8 low = read_mem(index);
+    u8 high = read_mem(index + 1);
+    return low | ((u16)high << 8);
+}
+
+
+
+static inline bool watchers_written(u16 index) {
+    return watchers[index].rw;
+}
+
+
+static inline void watchers_set_write_status(u16 index, bool status) {
+    watchers[index].rw = status;
 }

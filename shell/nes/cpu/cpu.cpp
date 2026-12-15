@@ -1,4 +1,5 @@
 #include "cpu.hpp"
+#include "mem.hpp"
 
 extern u8 imm;
 extern u8 pg_z;
@@ -43,7 +44,7 @@ void Reset(void) {
     regs->x = 0;
     regs->y = 0;
 
-    pc = load_16(&memory[0xFFFC]); // go to the address at the reset vector
+    pc = load_16(0xFFFC); // go to the address at the reset vector
 }
 
 
@@ -125,7 +126,7 @@ pattern_descriptor_t dispatch_pattern(u8 base) {
 
 static inline void fill_ins(u8 *ptr, u8 len) {
     for (u8 i = 0; i < len; i++) {
-        ptr[i] = memory[pc];
+        ptr[i] = read_mem(pc);
         pc++;
     }
 }
@@ -168,7 +169,8 @@ static inline void execute_instruction(instruction_descriptor_t ins) {
     || ins.addressing_mode == PG_Z_X || ins.addressing_mode == PG_Z_OPPOSITE) ? ins.bytes[1] : 0;
     imm = (ins.addressing_mode == IMM) ? ins.bytes[1] : 0;
     addr = (ins.addressing_mode == ABSOLUTE || ins.addressing_mode == ABSOLUTE_X ||
-    ins.addressing_mode == ABSOLUTE_Y || ins.addressing_mode == ABSOLUTE_OPPOSITE) ? load_16(&ins.bytes[1]) : 0;
+    ins.addressing_mode == ABSOLUTE_Y || ins.addressing_mode == ABSOLUTE_OPPOSITE) ?
+        (ins.bytes[1] | ((u16)ins.bytes[2] << 8)) : 0;
 
     match_opcode(ins.bytes[0]); // execute instruction
     
@@ -181,7 +183,7 @@ static inline void execute_instruction(instruction_descriptor_t ins) {
 
 
 void next_instruction(void) {
-    u8 base = memory[pc];
+    u8 base = read_mem(pc);
     pattern_descriptor_t pattern = dispatch_pattern(base);
     instruction_descriptor_t ins = take_instruction(pattern);
 

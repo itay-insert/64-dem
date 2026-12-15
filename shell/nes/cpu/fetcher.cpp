@@ -1,5 +1,7 @@
 #include "fetcher.hpp"
+#include "mem.hpp"
 
+extern u16 pc;
 
 
 fetcher::fetcher() {
@@ -12,7 +14,7 @@ fetcher::fetcher() {
 
 inline void fetcher::fetch_instruction(u8 bytes, u8 *ptr) const {
     for (u8 i = 0; i < bytes; i++) { 
-        ptr[i] = memory[pc];
+        ptr[i] = read_mem(pc);
         pc++;
     }
 }
