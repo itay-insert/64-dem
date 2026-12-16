@@ -31,6 +31,7 @@ global MMIO_write8
 global Bsf
 global read_tsc
 global tsc_freq
+global sse_add_support
 
 section .text
 
@@ -281,3 +282,40 @@ ret
 mov eax, 0x3B9ACA00 ; 1 ghz as an assumption
 pop rbx
 ret
+
+
+
+; SSE section
+; for inline comments use ; instead
+; no need for semicolons in assembly
+
+CR0_EM equ 0x4
+CR0_MP equ 0x2
+CR4_OSFXR equ 1 << 9
+CR4_OSXMMEXCPT equ 1 << 10
+
+
+sse_support db 0
+
+sse_add_support:
+
+    ; configure cr0 bits
+    mov rax, cr0
+
+    and rax, ~CR0_EM ; clear emulation mode
+    or rax, CR0_MP ; set monitor coproccessor
+
+    mov cr0, rax
+
+
+    ; configure cr4 bits
+    mov rax, cr4
+
+    or rax, CR4_OSFXR ; enable restoring SSE states for exeception handlers
+    or rax, CR4_OSXMMEXCPT ; enable unmasked SIMD floating point execeptions
+
+    mov cr4, rax
+    mov byte [rel sse_support], 1
+    ret
+
+    

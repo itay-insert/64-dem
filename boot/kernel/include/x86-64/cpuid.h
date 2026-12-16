@@ -14,6 +14,8 @@ int cpu_cores(u64 addr_base);
 int cpu_speed(u64 addr_base);
 u32 cpu_model(u64 addr_base);
 void vm_type(u64 addr_base);
+void cpuid_call(u32 leaf, u32 *regs);
+
 
 KERNEL_EXTERN_C_END
 

@@ -33,6 +33,30 @@ extern former_cs
 extern former_rflags
 extern former_rsp
 extern former_rip
+extern sse_support
+
+; Reserve an aligned FXSAVE area without changing the interrupted registers.
+; The original stack pointer follows the 512-byte area.
+%macro SAVE_HANDLER_STATE 0
+    sub rsp, 528
+    mov [rsp], rax
+    lea rax, [rsp + 528]
+    and rsp, -16
+    mov [rsp + 512], rax
+    mov rax, [rax - 528]
+    cmp byte [rel sse_support], 1
+    jne %%done
+    fxsave64 [rsp]
+%%done:
+%endmacro
+
+; The argument is the size of the general-purpose register frame.
+%macro RESTORE_HANDLER_STATE 1
+    cmp byte [rel sse_support], 1
+    jne %%done
+    fxrstor64 [rsp + %1]
+%%done:
+%endmacro
 
 save_rax dq 0
 save_rbx dq 0
@@ -87,6 +111,7 @@ restore_registers:
     ret
 
 isr_timer:
+SAVE_HANDLER_STATE
 push rax
 push rbx
 push rcx
@@ -106,15 +131,13 @@ cld
 
 mov rbp, rsp
 and rsp, -16
-; The USB worker may use x87/SSE. Preserve the interrupted state as well as GPRs.
-sub rsp, 512
-fxsave64 [rsp]
-mov rdi, [rbp + 128] ; interrupted CS
-mov rsi, [rbp + 120] ; interrupted RIP
+mov rax, [rbp + 120 + 512]
+mov rdi, [rax + 8] ; interrupted CS
+mov rsi, [rax]     ; interrupted RIP
 call timer_handler
-fxrstor64 [rsp]
 mov rsp, rbp
 
+RESTORE_HANDLER_STATE 120
 pop r15
 pop r14
 pop r13
@@ -130,10 +153,14 @@ pop rdx
 pop rcx
 pop rbx
 pop rax
+mov rsp, [rsp + 512]
 iretq
 
 isr_spurious:
-iretq
+    SAVE_HANDLER_STATE
+    RESTORE_HANDLER_STATE 0
+    mov rsp, [rsp + 512]
+    iretq
 
 ; Timer work is safe when interrupted at this explicit kernel idle point.
 global interrupt_idle
@@ -145,11 +172,14 @@ interrupt_idle_resume:
     ret
 
 isr_eoi:
+    SAVE_HANDLER_STATE
     push rax
     mov rax, [rel APIC_base]
     add rax, 0xb0
     mov dword [rax], 0
+    RESTORE_HANDLER_STATE 8
     pop rax
+    mov rsp, [rsp + 512]
     iretq
 
 ; Exceptions without a hardware error code get a synthetic zero.  Every stub
@@ -204,6 +234,7 @@ ISR_NO_ERROR 31
 
 common_exception:
     cli
+    SAVE_HANDLER_STATE
 
     ; Preserve the interrupted integer state before diagnostics clobber it.
     push rax
@@ -224,14 +255,14 @@ common_exception:
 
 
     cld
-    ; 15 saved registers occupy 120 bytes above the normalized frame.
-    mov rdi, [rsp + 120]       ; vector
-    mov rsi, [rsp + 128]       ; error code
-    mov rdx, [rsp + 136]       ; saved RIP
-    mov rcx, [rsp + 144]       ; saved CS
-    mov r8,  [rsp + 152]       ; saved RFLAGS
+    mov rax, [rsp + 120 + 512] ; normalized exception frame
+    mov rdi, [rax]             ; vector
+    mov rsi, [rax + 8]         ; error code
+    mov rdx, [rax + 16]        ; saved RIP
+    mov rcx, [rax + 24]        ; saved CS
+    mov r8,  [rax + 32]        ; saved RFLAGS
     mov r9, cr2                ; meaningful for #PF, harmless otherwise
-    mov r10, [rsp + 160]       ; saved RSP (the faulting context)
+    mov r10, [rax + 40]        ; saved RSP (the faulting context)
 
     and rsp, -16
     sub rsp, 16               ; stack argument and call-site alignment
@@ -299,6 +330,7 @@ global keyboard_stub
 section .text
 
 isr_keyboard:
+    SAVE_HANDLER_STATE
     push rax
     push rbx
     push rcx
@@ -328,6 +360,7 @@ isr_keyboard:
     mov rax, [rel APIC_base]
     mov dword [rax + 0xB0], 0
 
+    RESTORE_HANDLER_STATE 120
     pop r15
     pop r14
     pop r13
@@ -343,6 +376,7 @@ isr_keyboard:
     pop rcx
     pop rbx
     pop rax
+    mov rsp, [rsp + 512]
 
     push rdi
     push rsi
@@ -387,6 +421,7 @@ device_irq_%+irq_vector:
 %endrep
 
 device_irq_common:
+    SAVE_HANDLER_STATE
     push rax
     push rbx
     push rcx
@@ -403,13 +438,15 @@ device_irq_common:
     push r14
     push r15
     cld
-    mov rdi, [rsp + 120]
+    mov rax, [rsp + 120 + 512]
+    mov rdi, [rax]
     mov rbp, rsp
     and rsp, -16
     call device_irq_dispatch
     mov rsp, rbp
     mov rax, [rel APIC_base]
     mov dword [rax + 0xB0], 0
+    RESTORE_HANDLER_STATE 120
     pop r15
     pop r14
     pop r13
@@ -425,6 +462,7 @@ device_irq_common:
     pop rcx
     pop rbx
     pop rax
+    mov rsp, [rsp + 512]
     add rsp, 8
     iretq
 

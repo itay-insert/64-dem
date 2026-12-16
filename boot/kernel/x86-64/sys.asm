@@ -13,6 +13,7 @@ extern render_rights
 
 extern mode
 extern kernel_stack
+extern sse_support
 extern current_user_rsp
 extern kprintf
 extern read_key
@@ -523,6 +524,13 @@ mov rsp, [rel kernel_stack]
 
 and rsp, -16
 
+; Keep the FXSAVE area on the kernel stack, outside the user register frame.
+sub rsp, 512
+cmp byte [rel sse_support], 1
+jne .skip_fxsave
+fxsave64 [rsp]
+.skip_fxsave:
+
 push rcx ; preserve syscall return state
 push r11
 
@@ -599,6 +607,11 @@ skip_snd:
 
 
 exit:
+
+cmp byte [rel sse_support], 1
+jne .skip_fxrstor
+fxrstor64 [rsp + 16] ; above the saved RCX and R11
+.skip_fxrstor:
 
 pop r11
 pop rcx

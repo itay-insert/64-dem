@@ -2,6 +2,30 @@ BITS 64
 
 extern APIC_base
 extern SB_handler
+extern sse_support
+
+; Reserve an aligned FXSAVE area without changing the interrupted registers.
+; The original stack pointer follows the 512-byte area.
+%macro SAVE_HANDLER_STATE 0
+    sub rsp, 528
+    mov [rsp], rax
+    lea rax, [rsp + 528]
+    and rsp, -16
+    mov [rsp + 512], rax
+    mov rax, [rax - 528]
+    cmp byte [rel sse_support], 1
+    jne %%done
+    fxsave64 [rsp]
+%%done:
+%endmacro
+
+; The argument is the size of the general-purpose register frame.
+%macro RESTORE_HANDLER_STATE 1
+    cmp byte [rel sse_support], 1
+    jne %%done
+    fxrstor64 [rsp + %1]
+%%done:
+%endmacro
 global get_irq_addr
 
 extern former_cs
@@ -17,6 +41,7 @@ ret
 
 
 sb_irq:
+    SAVE_HANDLER_STATE
     push rax
     push rbx
     push rcx
@@ -35,15 +60,13 @@ sb_irq:
     cld
     mov rbp, rsp
     and rsp, -16
-    sub rsp, 512
-    fxsave64 [rsp]
     call SB_handler
-    fxrstor64 [rsp]
     mov rsp, rbp
 
     mov rax, [rel APIC_base]
     mov dword [rax + 0xB0], 0
 
+    RESTORE_HANDLER_STATE 120
     pop r15
     pop r14
     pop r13
@@ -59,6 +82,7 @@ sb_irq:
     pop rcx
     pop rbx
     pop rax
+    mov rsp, [rsp + 512]
 
     push rdi
     push rsi
