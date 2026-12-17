@@ -6,6 +6,7 @@ global cpu_cores
 global cpu_speed
 global cpu_model
 global vm_type
+global sse_support
 
 section .text
 
@@ -142,16 +143,16 @@ mov byte [rdi], 0
 pop rbx
 ret
 
-
+sse_support db 0
 
 cpuid_call:
     push rbx ; push rbx cause it's callee-saved
     mov eax, edi ; store the cpuid leaf from arg1 to eax
     cpuid ; cpuid instruction
-    mov dword [rel rsi], eax ; save cpuid eax return
-    mov dword [rel rsi+4], ebx ; save cpuid ebx return
-    mov dword [rel rsi+8], ecx ; save cpuid ecx return
-    mov dword [rel rsi+12], edx ; save cpuid edx return
+    mov dword [rsi], eax ; save cpuid eax return
+    mov dword [rsi+4], ebx ; save cpuid ebx return
+    mov dword [rsi+8], ecx ; save cpuid ecx return
+    mov dword [rsi+12], edx ; save cpuid edx return
     pop rbx ; restore rbx for convention
     ret  ; return to caller
 
