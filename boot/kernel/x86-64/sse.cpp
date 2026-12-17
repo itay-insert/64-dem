@@ -14,3 +14,10 @@ SSE::SSE() {
         sse_add_support();
     }
 }
+
+
+
+__uint128_t SSE::SSE_add(__uint128_t a, __uint128_t b) {
+    
+
+}
