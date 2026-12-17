@@ -9,4 +9,6 @@ typedef struct {
     u8 tile_index;
     u8 attributes;
     u8 x_position;
+    u8 *pallete;
+    bool eight_by_sixteen;
 } __attribute__((packed)) sprite_data_t;
