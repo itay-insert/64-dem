@@ -222,6 +222,8 @@ static inline bool mem_zero_cmp(void *ptr, u64 size) {
     return (zero_count == size);
 }
 
+
+
 KERNEL_EXTERN_C_END
 
 #endif

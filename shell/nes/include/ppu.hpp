@@ -114,16 +114,16 @@ typedef struct {
     ppu_scroll_t scroll;
     u16 ppu_addr;
     u8 ppu_data;
+    u8 reg_written;
 } __attribute__((packed)) ppu_config_t;
 
 
-static inline ppu_ctrl_layout_t fetch_ppuctrl(u8 ppuctrl) {
-    ppu_ctrl_layout_t layout = {0};
-
+static inline void fetch_ppuctrl(u8 ppuctrl, ppu_ctrl_layout_t &layout, u8 &reg_written) {
     if (!watchers_written(PPU_START+CTRL))
-        return layout;
+        return;
 
     watchers_set_write_status(PPU_START+CTRL, false);
+    reg_written = 1;
 
     // extract relevant bits
 
@@ -186,18 +186,18 @@ static inline ppu_ctrl_layout_t fetch_ppuctrl(u8 ppuctrl) {
     layout.eight_by_sixteen = eight_by_sixteen;
     layout.output = ext_output;
     layout.vblank_nmi_enable = vblank_enable;
-    return layout;
+    return;
 }
 
 
 
-static inline ppu_mask_layout_t fetch_ppumask(u8 ppumask) {
-    ppu_mask_layout_t layout = {0};
+static inline void fetch_ppumask(u8 ppumask, ppu_mask_layout_t &layout, u8 &reg_written) {
 
     if (!watchers_written(PPU_START+MASK))
-        return layout;
+        return;
 
     watchers_set_write_status(PPU_START+MASK, false);
+    reg_written = 2;
 
     // extract the relevant ppumask bits
     layout.greyscale = ppumask & 1;
@@ -229,18 +229,17 @@ static inline ppu_mask_layout_t fetch_ppumask(u8 ppumask) {
     layout.emphaize_blue = ppumask & 0x80;
     // ppumask bit 7
 
-    return layout;
+    return;
 }
 
 
 
-static inline ppu_status_layout_t fetch_ppustatus(u8 ppu_status) {
-    ppu_status_layout_t layout = {0};
-
+static inline ppu_status_layout_t fetch_ppustatus(u8 ppu_status, ppu_status_layout_t &layout, u8 &reg_written) {
     if (!watchers_written(PPU_START+STATUS))
         return layout;
 
     watchers_set_write_status(PPU_START+STATUS, false);
+    reg_written = 3;
 
     // extract relevant ppu bits
     layout.ppu_identifier = ppu_status & 0x1F;
@@ -261,11 +260,12 @@ static inline ppu_status_layout_t fetch_ppustatus(u8 ppu_status) {
 }
 
 
-static inline void fetch_ppu_addr(u16 *addr, u8 val) {
+static inline void fetch_ppu_addr(u16 *addr, u8 val, u8 &reg_written) {
     if (!watchers_written(PPU_START+PPU_ADDR))
         return;
 
     watchers_set_write_status(PPU_START+PPU_ADDR, false);
+    reg_written = 6;
 
     if (ppu_address & W_LATCH) {
         *addr = (ppu_address & 0x3F00) | val;
@@ -277,19 +277,40 @@ static inline void fetch_ppu_addr(u16 *addr, u8 val) {
 }
 
 
-static inline void fetch_scroll(ppu_scroll_t *scroll) {
-    
+static inline void fetch_scroll(ppu_scroll_t &scroll, u8 scroll, u8 ctrl, u8 &reg_written) {
+    if (!watchers_written(PPU_START+SCROLL)) 
+        return
+
+    watchers_set_write_status(PPU_START+SCROLL, false);
+
+    reg_written = 7;
+
+    if (ppu_address & W_LATCH) 
+        scroll.x_scroll = (u16)(((u16)(ctrl & 1) << 8) | scroll); 
+    else 
+        scroll.y_scroll = (u16)(((u16)(ctrl & 3) << 8) | scroll);
+
 }
 
 
-static inline ppu_config_t fetch_ppuconfig(ppu_registers_t *regs) {
-    ppu_config_t config = {0};
+static inline void fetch_ppuconfig(ppu_registers_t *regs, ppu_config_t &config) {
 
-    config.control = fetch_ppuctrl(regs->PPUCTRL);
-    config.mask = fetch_ppumask(regs->PPUMASK);
-    config.status = fetch_ppustatus(regs->PPUSTATUS);
-    config.OAM_address = ((u16)read_mem(OAM_DMA) << 16) | (u16)regs->OAMDATA;
-    config.OAM_data = regs->OAMDATA;
-    fetch_ppu_addr(&config.ppu_addr, regs->PPUADDR);
+    fetch_ppuctrl(regs->PPUCTRL, config.control, config.reg_written);
+    fetch_ppumask(regs->PPUMASK, config.mask, config.reg_written);
+    fetch_ppustatus(regs->PPUSTATUS, config.status, config.reg_written);
+    
+    if (watchers_written(OAM_DMA)) {
+        config.OAM_address = ((u16)read_mem(OAM_DMA) << 16) | (u16)regs->OAMDATA;
+        watchers_set_write_status(OAM_DMA, false);
+        config.reg_written = 5;
+    }
 
+    if (watchers_written(PPU_START+OAM_DATA)) {
+        config.OAM_data = regs->OAMDATA;
+        watchers_set_write_status(PPU_START+OAM_DATA, false);
+        config.reg_written = 6;
+    }
+
+    fetch_ppu_addr(&config.ppu_addr, regs->PPUADDR, config.reg_written);
+    fetch_scroll(config.scroll, regs->PPUSCROLL, regs->PPUCTRL, config.reg_written);
 }
