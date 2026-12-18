@@ -11,4 +11,5 @@ typedef struct {
     u8 x_position;
     u8 *pallete;
     bool eight_by_sixteen;
+    bool background;
 } __attribute__((packed)) sprite_data_t;
