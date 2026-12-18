@@ -11,19 +11,16 @@ u8 ppu_frame[61440] = {0};
 #define TRANS 0xFF
 
 void render_sprite(sprite_data_t sprite) {
-    u8 line[8];
+    u8 line[8<<3];
 
     int y_count = sprite.eight_by_sixteen ? 16 : 8;
     u8 *tile_ptr = (u8 *)get_tile_pointer_from_index(sprite.tile_index);
+    fetch_tile_lines(tile_ptr, line, sprite.pallete, sprite.attributes, sprite.eight_by_sixteen);
 
     for (int i = sprite.y_position; i < (sprite.y_position+y_count); i++) {
-        fetch_tile_line((u64 *)((u64)&tile_ptr), 
-        line, 
-        sprite.pallete, 
-        sprite.attributes); // would increase tile_ptr for us
 
         for (int j = sprite.x_position; j < (sprite.x_position+8); j++) {
-            u8 color = line[j - sprite.x_position]
+            u8 color = line[((i - sprite.y_position) << 3) + (j - sprite.x_position)]
             u8 former = ppu_frame[(i<<8)+j];
             ppu_frame[(i<<8)+j] = (color == TRANS) ? former : color;
         }
