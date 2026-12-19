@@ -6,7 +6,14 @@
 extern u8 ppu_memory[0x4000];
 extern u8 *pallettes;
 
+#define FB_SIZE 61440
+
 u8 ppu_frame[61440] = {0};
+u8 behind_the_background[61440] = {0xFF};
+u8 above_the_background[61440] = {0xFF};
+
+
+bool behind_set[61440] = {0};
 
 #define TRANS 0xFF
 
@@ -14,15 +21,20 @@ void render_sprite(sprite_data_t sprite) {
     u8 line[8<<3];
 
     int y_count = sprite.eight_by_sixteen ? 16 : 8;
-    u8 *tile_ptr = (u8 *)get_tile_pointer_from_index(sprite.tile_index);
+    u8 *tile_ptr = (u8 *)get_tile_pointer_from_index(sprite.tile_index, true, false);
+    bool background = sprite.behind_background;
     fetch_tile_lines(tile_ptr, line, sprite.pallete, sprite.attributes, sprite.eight_by_sixteen);
 
     for (int i = sprite.y_position; i < (sprite.y_position+y_count); i++) {
 
         for (int j = sprite.x_position; j < (sprite.x_position+8); j++) {
-            u8 color = line[((i - sprite.y_position) << 3) + (j - sprite.x_position)]
-            u8 former = ppu_frame[(i<<8)+j];
-            ppu_frame[(i<<8)+j] = (color == TRANS) ? former : color;
+            u8 color = line[((i - sprite.y_position) << 3) + (j - sprite.x_position)];
+            u8 *frame = background ? behind_the_background : above_the_background;
+            if (background)
+                behind_set[(i<<8)+j] = true;
+
+            u8 former = frame[(i<<8)+j];
+            frame[(i<<8)+j] = (color == TRANS) ? former : color;
         }
     }
 
@@ -39,7 +51,7 @@ static inline void draw_half(u8 pallette, u8 *Nametable, u8 x, u8 y) {
         sprite.x_position = x + ((i & 1) << 3);
         sprite.y_position = y + ((i>>1) << 3);
         sprite.eight_by_sixteen = false;
-        sprite.background = true;
+        sprite.behind_background = false;
         render_sprite(sprite);
     }
 }
@@ -63,3 +75,19 @@ void render_background(u16 Nametable) {
         render_region(attributes[i], Nametable, ((i<<5)&0xFF), ((i<<5)&~0xFF));
     
 }
+
+
+
+void make_frame(void) {
+    for (int i = 0; i < FB_SIZE; i++) {
+        u8 current_bk = behind_the_background[i];
+        u8 current_abk = above_the_background[i];
+
+        if (behind_set[i] && (current_bk != 0xFF))
+            ppu_frame[i] = behind_the_background[i];
+
+
+        if (current_abk != 0xFF)
+            ppu_frame[i] = current_abk;
+    }
+} 

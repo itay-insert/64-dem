@@ -2,14 +2,29 @@
 #include "stdio.h"
 
 extern u64 Pattern_Base;
+extern u8 current_ppuctrl;
 
 #define BEHIND_BACK (1 << 5)
 #define FLIP_HOR (1 << 6)
 #define FLIP_VER (1 << 7)
 
 
-void *get_tile_pointer_from_index(u8 tile_index) {
-    return ((void *)(Pattern_Base + (tile_index<<4)));
+#define CTRL4 (1 << 4) // ppu control bit 4, background tiles
+#define CTRL3 (1 << 3) // ppu control bit 3, regular tiles
+#define TILE0 (1 << 0) // tile index bit 0, 8x16 tiles
+
+
+void *get_tile_pointer_from_index(u8 tile_index, bool background, bool eight_by_sixteen) {
+    u64 offset;
+    if (!background && !eight_by_sixteen) 
+        offset = (current_ppuctrl & CTRL3) ? 0x1000 : 0;
+    else if (background && !eight_by_sixteen) 
+        offset = (current_ppuctrl & CTRL4) ? 0x1000 : 0;
+    else if (eight_by_sixteen)
+        offset = (tile_index & TILE0) ? 0x1000 : 0;
+        
+    
+    return ((void *)(Pattern_Base+offset + (tile_index<<4)));
 } // get pointer from tile-index
 
 
