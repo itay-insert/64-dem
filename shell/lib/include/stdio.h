@@ -223,6 +223,12 @@ static inline bool mem_zero_cmp(void *ptr, u64 size) {
 }
 
 
+static inline u8 shift_absolute_byte(u8 byte, int n) {
+    if (n < 0)
+        return (byte << -n);
+    else 
+        return (byte >> n);
+}
 
 KERNEL_EXTERN_C_END
 
