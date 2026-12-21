@@ -1,5 +1,7 @@
 #include "uint_definitions.h"
 #include "stdio.h"
+#include "unroll.hpp"
+#include <bit>
 
 extern u64 Pattern_Base;
 extern u8 current_ppuctrl;
@@ -28,50 +30,60 @@ void *get_tile_pointer_from_index(u8 tile_index, bool background, bool eight_by_
 } // get pointer from tile-index
 
 
+static inline void fetch_word(u8 *dest, u16 word, bool LSB) {
+    u16 mask = 0xC000;
 
-void fetch_byte(u8 byte, u8 *dest, bool flipped) {
-    int start = flipped ? 0x03 : 0; // if flipped start is equal to 3, else set start to 0 
-    int target = flipped ? -1 : 0x03; // if flipped set target to -1, else set target to 3
-    int value = flipped ? -1 : 1; // if flipped set value to -1, else set value to 1
+    auto fetcher = [](std::size_t i, u8 *destin, u16 &wordin, u16 &mask, bool LS) {
 
-    for (int i = start; i != target; i += value) {
-        dest[i] = byte & 0x03;
-        byte >>= 2;
-    } // trust the math, first time i actually try n >>= v; instead of n = n >> v;
+        if (!LS) {
+            unsigned int shift = std::countr_zero((unsigned int)mask);
+            destin[i] = (u8)((wordin & mask) >> shift); // save 2 index bits
+            mask >>= 2; // shift wordin right by 2/divide by 4
+        } else if (LS) {
+            destin[i] = wordin & 0x03;
+            wordin >>= 2;
+        }
+
+    };
+
+    static_for<8>([&](auto i) {
+        fetcher(i, dest, word, mask, LSB);
+    });
 }
 
 
+
 static inline void fetch_line(u8 *dest, u8 first_byte, u8 second_byte, bool flipped) {
-    if (flipped) { // 0x03 == binary 00000011
-        fetch_byte(second_byte, dest, true); // horizontally flipped means we wanna fetch the second byte first
-        fetch_byte(first_byte, dest+4, true); // fetch byte with true would fetch the 4 color indexes of the byte from right-to-left instead of left-to-right
-    } else if (!flipped) {
-        fetch_byte(first_byte, dest, false); // not flipped means we wanna fetch the first byte first, than the second
-        fetch_byte(second_byte, dest+4, false);
-    }
+    u16 united = (u16)(((u16)first_byte << 8) | (u16)second_byte); // combine both bytes to a word
+    fetch_word(dest, united, flipped);
 }
 
 
 static inline void fetch_lines(u8 *src, u8 *dest, bool flip_ver, bool flip_hor, bool eight_by_sixteen) {
-    int top = eight_by_sixteen ? 16 : 8;
+    int top = eight_by_sixteen ? 32 : 16;
 
     u8 line[8];
-    int value = flip_ver ? -1 : 1; // if flip_ver set value to -1, else set it to 1
-    int start = flip_ver ? (top-1) : 0; // if flip_ver set value to 7, else set it to 0
-    int target = flip_ver ? -1 : top; // if flip_ver set value to -1, else set it to 8
+    int value = flip_ver ? -2 : 2; // if flip_ver set value to -1, else set it to 1
+    int start = flip_ver ? (top-2) : 0; // if flip_ver set value to 7, else set it to 0
+    int target = flip_ver ? -2 : top; // if flip_ver set value to -1, else set it to 8
     // value, start and target setup
 
     
     for (int i = start; i != target; i += value) {
         u8 first_byte = src[i];
-        u8 second_byte = src[i+8];
+        u8 second_byte = src[i+1];
 
         fetch_line(line, first_byte, second_byte, flip_hor);
         memcpy((const void *)dest, (const void *)line, 8);
         dest += 8;
     }
 
-}
+} // TODO: fix fetch_lines to support 2BPP
+
+// 2 planes:
+
+// Plane0/first_byte: holds bit 0 of all 8 pixels
+// Plane1/second_byte: holds bit 1 of all 8 pixels
 
 
 static inline u8 fetch_color(u8 byte, u8 *Pallette) {

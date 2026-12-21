@@ -180,7 +180,7 @@ static inline void fetch_ppuctrl(u8 ppuctrl, ppu_ctrl_layout_t &layout, u8 &reg_
     } // extract the nametable base address from the nametable select bits
 
     layout.VRAMadd = add_32 ? 32 : 1;
-    layout.SpritePattern = (select_upper & !eight_by_sixteen) 0x1000 : 0x0000;
+    layout.SpritePattern = (select_upper & !eight_by_sixteen) ? 0x1000 : 0x0000;
     layout.BackgroundPattern = BcSelect_upper ? 0x1000 : 0x0000;
 
     layout.eight_by_sixteen = eight_by_sixteen;
@@ -277,18 +277,18 @@ static inline void fetch_ppu_addr(u16 *addr, u8 val, u8 &reg_written) {
 }
 
 
-static inline void fetch_scroll(ppu_scroll_t &scroll, u8 scroll, u8 ctrl, u8 &reg_written) {
+static inline void fetch_scroll(ppu_scroll_t &scroll, u8 ppuscroll, u8 ctrl, u8 &reg_written) {
     if (!watchers_written(PPU_START+SCROLL)) 
-        return
+        return;
 
     watchers_set_write_status(PPU_START+SCROLL, false);
 
     reg_written = 7;
 
     if (ppu_address & W_LATCH) 
-        scroll.x_scroll = (u16)(((u16)(ctrl & 1) << 8) | scroll); 
+        scroll.x_scroll = (u16)(((u16)(ctrl & 1) << 8) | ppuscroll); 
     else 
-        scroll.y_scroll = (u16)(((u16)(ctrl & 3) << 8) | scroll);
+        scroll.y_scroll = (u16)(((u16)(ctrl & 3) << 8) | ppuscroll);
 
 }
 

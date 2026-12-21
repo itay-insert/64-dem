@@ -1,14 +1,16 @@
 #include "uint_definitions.h"
 #include "sprites.hpp"
 #include "tiles.hpp"
+#include "stdio.h"
+#include "fbdef.hpp"
 
+// 64-dem's stdio.h provides memset(void *buff, int v, u64 size);
 
 extern u8 ppu_memory[0x4000];
 extern u8 *pallettes;
 
-#define FB_SIZE 61440
 
-u8 ppu_frame[61440] = {0};
+u8 ppu_frame[61440] = {0xFF};
 u8 behind_the_background[61440] = {0xFF};
 u8 above_the_background[61440] = {0xFF};
 
@@ -16,6 +18,15 @@ u8 above_the_background[61440] = {0xFF};
 bool behind_set[61440] = {0};
 
 #define TRANS 0xFF
+
+
+void reset_buffers(void) {
+    // instead of encoding the lengths i could've just used FB_SIZE... ugh nevermind
+    memset((const void *)ppu_frame, 0xFF, 61440); // reset ppu_frame: all bytes == 0xFF 
+    memset((const void *)behind_the_background, 0xFF, 61440); // reset behind_the_background: all bytes == 0xFF
+    memset((const void *)above_the_background, 0xFF, 61440); // reset above_the_background: all bytes == 0xFF 
+}
+
 
 void render_sprite(sprite_data_t sprite) {
     u8 line[8<<3];
@@ -60,7 +71,7 @@ static inline void draw_half(u8 pallette, u8 *Nametable, u8 x, u8 y) {
 static inline void render_region(u8 attributes, u8 *Nametable, u8 x_base, u8 y_base) {
     sprite_data_t sprite;
     for (int i = 0; i < 4; i++) {
-        u8 pallette = attributes & 2;
+        u8 pallette = attributes & 3;
         draw_half(pallette, Nametable, x_base+((i & 1) << 4), y_base+((i>>1) << 4));
         attributes = attributes >> 2;
     }
@@ -79,6 +90,9 @@ void render_background(u16 Nametable) {
 
 
 void make_frame(void) {
+    u8 background_color = ppu_memory[0x3F00];
+    // entry 0 of the PPU pallette ram contains the background/transperacy color
+
     for (int i = 0; i < FB_SIZE; i++) {
         u8 current_bk = behind_the_background[i];
         u8 current_abk = above_the_background[i];
