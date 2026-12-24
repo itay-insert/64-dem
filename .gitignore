@@ -16,3 +16,4 @@ DOOM.WAD
 /docs/6502-opcodes.txt
 /esk
 esk.elf
+make-esk.sh
