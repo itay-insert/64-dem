@@ -7,10 +7,11 @@ TARGET=""
 ASSUME_YES=false
 ALLOW_NON_REMOVABLE=false
 OMIT_TOOLCHAIN=false
+NO_TMP=false
 
 usage() {
     cat <<EOF
-Usage: $0 [--yes] [--allow-non-removable] [-no-gcc] /dev/DEVICE
+Usage: $0 [--yes] [--allow-non-removable] [-no-gcc] [-no-tmp] /dev/DEVICE
 
 Build 64-dem, partition a USB drive, and install BIOS/UEFI boot files.
 
@@ -18,6 +19,7 @@ Options:
   --yes                    Skip the typed-device confirmation
   --allow-non-removable    Permit a device not marked removable by Linux
   -no-gcc, --no-gcc        Copy shell/ without gcc/ and binutils-gdb/
+  -no-tmp                  Keep staging files in the repository instead of a temporary directory
   -h, --help               Show this help
 EOF
 }
@@ -26,6 +28,10 @@ while (($#)); do
     case "$1" in
         -no-gcc|--no-gcc)
             OMIT_TOOLCHAIN=true
+            shift
+            ;;
+        -no-tmp|--no-tmp)
+            NO_TMP=true
             shift
             ;;
         --yes)
@@ -130,7 +136,13 @@ if [[ "$ASSUME_YES" != true ]]; then
     }
 fi
 
-BUILD_DIR="$(mktemp -d)"
+if [[ "$NO_TMP" == true ]]; then
+    BUILD_DIR="$ROOT_DIR/.usb-install-build"
+    rm -rf -- "$BUILD_DIR"
+    mkdir -p -- "$BUILD_DIR"
+else
+    BUILD_DIR="$(mktemp -d)"
+fi
 cleanup() {
     rm -rf -- "$BUILD_DIR"
 }

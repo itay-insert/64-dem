@@ -11,11 +11,13 @@ SECTOR_SIZE=512
 RUN_QEMU=true
 BUILD=true
 OMIT_TOOLCHAIN=false
+NO_TMP=false
 BOOTLOADER=""
 
 usage() {
-    printf 'Usage: %s [--no-run] [--no-build] [-no-gcc] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
+    printf 'Usage: %s [--no-run] [--no-build] [-no-gcc] [-no-tmp] [--bootloader FILE] [--image FILE] [--size MIB] [-- qemu-options...]\n' "$0"
     printf '  -no-gcc, --no-gcc   Copy shell/ without gcc/ and binutils-gdb/\n'
+    printf '  -no-tmp             Keep staging files in the repository instead of a temporary directory\n'
     printf '  BIOS_AUDIO_BACKEND sets the QEMU audio backend (default: none)\n'
 }
 
@@ -24,6 +26,10 @@ while (($#)); do
     case "$1" in
         -no-gcc|--no-gcc)
             OMIT_TOOLCHAIN=true
+            shift
+            ;;
+        -no-tmp|--no-tmp)
+            NO_TMP=true
             shift
             ;;
         --no-build)
@@ -85,7 +91,13 @@ if [[ "$RUN_QEMU" == true ]] && ! command -v qemu-system-x86_64 >/dev/null 2>&1;
     exit 1
 fi
 
-BUILD_DIR="$(mktemp -d)"
+if [[ "$NO_TMP" == true ]]; then
+    BUILD_DIR="$ROOT_DIR/.bios-qemu-build"
+    rm -rf -- "$BUILD_DIR"
+    mkdir -p -- "$BUILD_DIR"
+else
+    BUILD_DIR="$(mktemp -d)"
+fi
 cleanup() {
     rm -rf -- "$BUILD_DIR"
 }

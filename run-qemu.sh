@@ -14,6 +14,7 @@ BOOTLOADER="${BOOTLOADER_IMAGE:-}"
 BUILD=true
 IMAGE_OPTIONS=()
 HEADLESS=false
+NO_TMP=false
 
 usage() {
     cat <<'EOF'
@@ -31,6 +32,7 @@ Options:
   --bootloader FILE    Use an alternate BOOTX64.efi image
   --firmware FILE      Path to OVMF_CODE firmware
   --headless           Disable the graphical GOP framebuffer window
+  -no-tmp, --no-tmp    Keep QEMU staging files in the repository instead of /tmp
   -h, --help           Show this help
 
 Environment variables:
@@ -107,6 +109,10 @@ while (($#)); do
             ;;
         --headless)
             HEADLESS=true
+            shift
+            ;;
+        -no-tmp|--no-tmp)
+            NO_TMP=true
             shift
             ;;
         -h|--help)
@@ -209,7 +215,13 @@ if [[ -n "$CPU_MODEL" ]]; then
     QEMU_ARGS+=(-cpu "$CPU_MODEL")
 fi
 
-TEMP_DIR="$(mktemp -d)"
+if [[ "$NO_TMP" == true ]]; then
+    TEMP_DIR="$ROOT_DIR/.run-qemu-tmp"
+    rm -rf -- "$TEMP_DIR"
+    mkdir -p -- "$TEMP_DIR"
+else
+    TEMP_DIR="$(mktemp -d)"
+fi
 cleanup() {
     rm -rf -- "$TEMP_DIR"
 }
