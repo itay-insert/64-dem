@@ -1,44 +1,36 @@
 #include "uint_definitions.h"
-#include "ppu.hpp"
 #include "palletes.hpp"
-#include "rendering.hpp"
-#include "conversion.hpp"
 
 
-u8 ppu_memory[0x4000] = {0};
-u8 current_ppuctrl;
-u64 Pattern_Base;
+static inline void select_planes(u8 *plane0, u8 *plane1, u8 *tile_ptr, int index) {
+    *plane0 = tile_ptr[index];
+    *plane1 = tile_ptr[index+8];
+}
 
 
-bool Pattern_Base_not_set = true;
+static inline void decode_planes(u8 plane0, u8 plane1, u8 *ptr) {
+    
+}
 
-ppu_config_t config = {0};
 
+void decode_tile(u8 *tile_ptr, u8 *Array, bool flip_ver, bool flip_hor, bool eight_by_sixteen) {
+    u8 line[8];
+    int limit = eight_by_sixteen ? 16 : 8;
 
-static inline u64 ppu_calc_tick(u64 &start) {
-    start = timer_read();
-    return (read_freq() / 4);
+    for (int i = 0; i < limit; i++) {
+        u8 plane0, plane1;
+        int index = flip_ver ? (limit-i-1) : i;
+
+        if (eight_by_sixteen && index > 7)
+            index += 8;
+
+        select_planes(&plane0, &plane1, tile_ptr, index)
+
+    }
 }
 
 
 
-void ppu_execute_tick(void) {
-    if (Pattern_Base_not_set) {
-        Pattern_Base_not_set = false;
-        Pattern_Base = (u64)&ppu_memory[0x0000];
-    }
+void ppu_main() {
 
-    ppu_registers_t *regs = (ppu_registers_t *)(&memory[PPU_START]); 
-    // map a struct pointer of type ppu_registers_t to the region of PPU_START (cpu memory 0x2000)
-    current_ppuctrl = regs->PPUCTRL;
-
-
-    fetch_ppuconfig(regs, config);
-
-    reset_buffers();
-    render_background(config.control.NametableBase);
-
-
-    
-    
 }
