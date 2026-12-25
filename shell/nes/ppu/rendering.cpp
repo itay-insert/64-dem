@@ -3,6 +3,8 @@
 #include "tiles.hpp"
 #include "stdio.h"
 #include "fbdef.hpp"
+#include "oam.hpp"
+#include "mem.hpp"
 
 // 64-dem's stdio.h provides memset(void *buff, int v, u64 size);
 
@@ -78,7 +80,11 @@ static inline void render_region(u8 attributes, u8 *Nametable, u8 x_base, u8 y_b
 }
 
 
-void render_background(u16 Nametable) {
+void render_background(u16 Nametable, u8 PPUMASK) {
+    if (!(PPUMASK & (1 << 3)))
+        return; // hide background
+
+
     u8 *attributes = (u8 *)(&ppu_memory[Nametable+0x3C0]);
     u8 *Nametable = (u8 *)(&ppu_memory[Nametable]);
     
@@ -87,6 +93,36 @@ void render_background(u16 Nametable) {
     
 }
 
+static inline void OAM_sprite_render(OAM_SPRITE_T oam, bool eight_by_sixteen) {
+    sprite_data_t sprite = {0};
+    u8 pallette = oam.attributes & 3;
+    bool behind_background = oam.attributes & 5;
+
+    sprite.pallete = &pallettes[pallette << 2];
+    sprite.eight_by_sixteen = eight_by_sixteen;
+    sprite.behind_background = behind_background;
+    sprite.tile_index = oam.tile_index;
+    sprite.x_position = oam.x_position;
+    sprite.y_position = oam.y_position;
+    sprite.attributes = oam.attributes;
+
+    render_sprite(sprite);
+}
+
+
+
+// OAMADDR currently unused cause lack of time
+void OAM_render(u8 PPUCTRL, u8 PPUSTATUS, u8 PPUMASK, u8 &OAMDMA, u8 &OAMDATA, bool &oam_written) {
+    if (!(PPUMASK & (1 << 4)) || !oam_written)
+        return; // sprite rendering disabled
+
+
+    u16 address = ((u16)OAMDMA << 8) | 0;
+
+    OAM_SPRITE_T *sprites = (OAM_SPRITE_T *)(&memory[address]);
+
+
+}
 
 
 void make_frame(void) {
