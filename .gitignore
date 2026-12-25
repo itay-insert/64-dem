@@ -14,6 +14,6 @@ tetris.asm
 DOOM1.WAD
 DOOM.WAD
 /docs/6502-opcodes.txt
-/esk/
-esk.elf
-make-esk.sh
+/shell/esk/
+/shell/esk.elf
+/shell/make-esk.sh
